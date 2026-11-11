@@ -4635,13 +4635,45 @@ local MODULE_FILES = {
 	["src/init"] = "src/init.lua",
 }
 
-local RAW_BASE = "https://raw.githubusercontent.com/pablaogabriel2-arch/Menu-hyzerlx/main/"
+local RAW_BASE = "https://raw.githubusercontent.com/guivn56/teste/main/"
 
-local nativeRequire = rawget(_G, "require")
 local cache = {}
 
+--- Ambiente onde este ficheiro corre.
+---
+--- Os executors injectam as suas APIs (loadstring, readfile, gethui, ...)
+--- no ambiente do script, nao na tabela partilhada _G. Por isso procuramos
+--- primeiro no ambiente (que e onde vivem) e so depois em _G, que e o
+--- fallback para o Luau CLI e para o Studio.
+---
+--- getfenv(1) aqui dentro = o ambiente de quem chamou esta linha, ou seja o
+--- ambiente do script. getfenv(0) seria o ambiente desta propria funcao.
+local function scriptEnv()
+	local getfenvFn = rawget(_G, "getfenv") or getfenv
+	if type(getfenvFn) == "function" then
+		local ok, env = pcall(getfenvFn, 1)
+		if ok and type(env) == "table" then
+			return env
+		end
+	end
+	return _G
+end
+
+local ENV = scriptEnv()
+
+--- Le um global do ambiente do script, com fallback para _G.
+local function global(name)
+	local value = ENV and ENV[name]
+	if value ~= nil then
+		return value
+	end
+	return rawget(_G, name)
+end
+
+local nativeRequire = global("require")
+
 local function hasFunction(name)
-	return type(rawget(_G, name)) == "function"
+	return type(global(name)) == "function"
 end
 
 local function fileFor(path)
@@ -4661,7 +4693,7 @@ local function fromFile(path)
 	if not hasFunction("readfile") then
 		return nil
 	end
-	local ok, content = pcall(rawget(_G, "readfile"), fileFor(path))
+	local ok, content = pcall(global("readfile"), fileFor(path))
 	if ok and type(content) == "string" and #content > 0 then
 		return content
 	end
@@ -4686,13 +4718,16 @@ local function findSource(path)
 	return fromEmbedded(path) or fromFile(path) or fromHttp(path)
 end
 
---- Ambiente onde o loader corre. Em Roblox puro nao existe getfenv/setfenv
---- e os chunks herdam o ambiente global (onde vivem Color3, Instance, game).
---- Onde existem (Luau CLI, alguns executores), os chunks herdam este
---- ambiente para poder injectar mocks nos testes.
+--- Ambiente onde os modulos compilados vao correr.
+---
+--- Em Roblox puro nao existe getfenv/setfenv e os chunks herdam o ambiente
+--- global (onde vivem Color3, Instance, game) - o que ja e o que queremos.
+--- Onde existem (Luau CLI, alguns executores), forçamos os chunks para o
+--- ambiente do script, para poder injectar mocks nos testes e garantir que
+--- as APIs do executor ficam visiveis dentro dos modulos.
 local function detectHostEnv()
-	local getfenvFn = rawget(_G, "getfenv")
-	local setfenvFn = rawget(_G, "setfenv")
+	local getfenvFn = global("getfenv")
+	local setfenvFn = global("setfenv")
 	if type(getfenvFn) ~= "function" or type(setfenvFn) ~= "function" then
 		return nil
 	end
@@ -4711,7 +4746,8 @@ end
 local hostEnv = detectHostEnv()
 
 local function compileModule(source, chunkName)
-	local loader = rawget(_G, "loadstring") or rawget(_G, "load")
+	-- o loader vive no ambiente do script (ver global() acima)
+	local loader = global("loadstring") or global("load")
 	if not loader then
 		return nil
 	end
@@ -4722,9 +4758,9 @@ local function compileModule(source, chunkName)
 	if not ok or not chunk then
 		return nil
 	end
-	if hostEnv and type(rawget(_G, "setfenv")) == "function" then
+	if hostEnv and type(global("setfenv")) == "function" then
 		pcall(function()
-			rawget(_G, "setfenv")(chunk, hostEnv)
+			global("setfenv")(chunk, hostEnv)
 		end)
 	end
 	return chunk

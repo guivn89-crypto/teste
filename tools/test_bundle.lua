@@ -50,6 +50,38 @@ check("fonte do bundle disponivel", type(bundleSource) == "string")
 check("bundle tem o cabecalho", bundleSource:find("Menu%-hyzerlx") ~= nil)
 check("bundle embebe os modulos", bundleSource:find("__MENU_HYZERLX_SOURCES") ~= nil)
 
+-- os 17 modulos tem de estar dentro da tabela __MENU_HYZERLX_SOURCES
+local expectedModules = {
+	"src/util/anim.lua",
+	"src/util/state.lua",
+	"src/ui/theme.lua",
+	"src/ui/compat.lua",
+	"src/ui/icons.lua",
+	"src/ui/widgets.lua",
+	"src/ui/notify.lua",
+	"src/ui/window.lua",
+	"src/ui/intro.lua",
+	"src/ui/tabs.lua",
+	"src/features/registry.lua",
+	"src/features/visuals.lua",
+	"src/features/combat.lua",
+	"src/features/protect.lua",
+	"src/features/settings.lua",
+	"src/features/misc.lua",
+	"src/init.lua",
+}
+local embeddedCount = 0
+for _, module in ipairs(expectedModules) do
+	local key = '__MENU_HYZERLX_SOURCES["' .. module .. '"]'
+	if bundleSource:find(key, 1, true) then
+		embeddedCount = embeddedCount + 1
+	else
+		print(string.format("  FAIL  modulo embebido em falta: %s", module))
+		table.insert(failures, "modulo embebido em falta: " .. module)
+	end
+end
+check("todos os 17 modulos embebidos", embeddedCount == #expectedModules, embeddedCount)
+
 -- executa o bundle no ambiente do mock
 local chunk = loadstring(bundleSource, "@bundle")
 check("bundle compila", chunk ~= nil)
@@ -59,6 +91,21 @@ local ok, instance = pcall(function()
 	return chunk()
 end)
 check("bundle corre sem erro", ok, instance)
+
+-- ambiente de executor: as APIs vivem no ambiente do script, nao em _G.
+-- E o cenario real do Delta/Synapse, onde o rawget(_G, ...) falha.
+local executorEnv = Roblox.install()
+executorEnv._G = {}
+executorEnv.loadstring = loadstring
+executorEnv.getfenv = getfenv
+executorEnv.setfenv = setfenv
+
+local executorChunk = loadstring(bundleSource, "@bundle-executor")
+local executorOk, executorErr = pcall(function()
+	setfenv(executorChunk, executorEnv)
+	return executorChunk()
+end)
+check("bundle corre num ambiente de executor (APIs fora de _G)", executorOk, executorErr)
 
 if ok and instance then
 	local gui = instance.gui
