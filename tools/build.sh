@@ -40,6 +40,7 @@ MODULES=(
   "src/features/registry.lua"
   "src/features/visuals.lua"
   "src/features/combat.lua"
+  "src/features/protect.lua"
   "src/features/settings.lua"
   "src/features/misc.lua"
   "src/init.lua"

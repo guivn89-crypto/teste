@@ -37,14 +37,40 @@ end
 Vector2.zero = Vector2.new(0, 0)
 
 local Vector3 = {}
-Vector3.__index = Vector3
 function Vector3.new(x, y, z)
 	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, Vector3)
 end
 Vector3.zero = Vector3.new(0, 0, 0)
 
+-- propriedades calculadas: Magnitude e Unit
+Vector3.__index = function(self, key)
+	if key == "Magnitude" then
+		return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z)
+	end
+	if key == "Unit" then
+		local magnitude = math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z)
+		if magnitude == 0 then
+			return Vector3.new(0, 0, 0)
+		end
+		return Vector3.new(self.X / magnitude, self.Y / magnitude, self.Z / magnitude)
+	end
+	return Vector3[key]
+end
+
 function Vector3.magnitude(self)
 	return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z)
+end
+
+function Vector3:Dot(other)
+	return self.X * other.X + self.Y * other.Y + self.Z * other.Z
+end
+
+function Vector3:Lerp(other, alpha)
+	return Vector3.new(
+		self.X + (other.X - self.X) * alpha,
+		self.Y + (other.Y - self.Y) * alpha,
+		self.Z + (other.Z - self.Z) * alpha
+	)
 end
 function Vector3.__sub(a, b)
 	return Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z)
@@ -60,6 +86,77 @@ function Vector3.__mul(a, b)
 end
 function Vector3.__tostring(self)
 	return string.format("%g, %g, %g", self.X, self.Y, self.Z)
+end
+
+-- ===================== CFrame =====================
+-- CFrame minimo: new/lookAt/Angles, Position, LookVector e Lerp.
+local CFrame = {}
+CFrame.__index = function(self, key)
+	if key == "Position" then
+		return rawget(self, "_position")
+	end
+	if key == "LookVector" then
+		return rawget(self, "_look")
+	end
+	return CFrame[key]
+end
+
+function CFrame.new(x, y, z)
+	local position
+	if type(x) == "table" then
+		position = x
+	else
+		position = Vector3.new(x or 0, y or 0, z or 0)
+	end
+	return setmetatable({ _position = position, _look = Vector3.new(0, 0, -1) }, CFrame)
+end
+
+function CFrame.lookAt(origin, target)
+	local frame = CFrame.new(origin)
+	local direction = target - origin
+	local magnitude = direction.Magnitude
+	if magnitude > 0 then
+		rawset(frame, "_look", Vector3.new(direction.X / magnitude, direction.Y / magnitude, direction.Z / magnitude))
+	end
+	return frame
+end
+
+function CFrame.Angles(rx, ry, rz)
+	local frame = CFrame.new(0, 0, 0)
+	local pitch = math.cos(ry) * math.sin(rx)
+	local yaw = math.sin(ry) * math.cos(rx)
+	rawset(frame, "_look", Vector3.new(-math.sin(ry), pitch, -math.cos(ry) * math.cos(rx)))
+	return frame
+end
+
+function CFrame:Lerp(other, alpha)
+	local a = math.clamp(alpha, 0, 1)
+	local from = rawget(self, "_position")
+	local to = rawget(other, "_position")
+	local fromLook = rawget(self, "_look")
+	local toLook = rawget(other, "_look")
+	local position = Vector3.new(
+		from.X + (to.X - from.X) * a,
+		from.Y + (to.Y - from.Y) * a,
+		from.Z + (to.Z - from.Z) * a
+	)
+	local look = Vector3.new(
+		fromLook.X + (toLook.X - fromLook.X) * a,
+		fromLook.Y + (toLook.Y - fromLook.Y) * a,
+		fromLook.Z + (toLook.Z - fromLook.Z) * a
+	)
+	return CFrame.lookAt(position, position + look)
+end
+
+function CFrame.ToObjectSpace(self)
+	return self
+end
+
+-- ===================== Ray =====================
+local Ray = {}
+Ray.__index = Ray
+function Ray.new(origin, direction)
+	return setmetatable({ Origin = origin, Direction = direction }, Ray)
 end
 
 -- ===================== UDim / UDim2 =====================
@@ -248,6 +345,12 @@ local Enum = {
 		Black = enumItem("Black", 9),
 		Heavy = enumItem("Heavy", 10),
 	},
+	CameraType = {
+		Fixed = enumItem("Fixed", 0),
+		Attach = enumItem("Attach", 1),
+		Custom = enumItem("Custom", 2),
+		Scriptable = enumItem("Scriptable", 3),
+	},
 }
 
 -- ===================== Font =====================
@@ -377,6 +480,17 @@ function Instance.new(className, parent)
 		self.MaxHealth = 100
 		self.WalkSpeed = 16
 		self.JumpPower = 50
+	elseif className == "BasePart" or className == "Part" then
+		self.Position = Vector3.new(0, 0, 0)
+		self.Size = Vector3.new(2, 2, 1)
+		self.Transparency = 0
+		self.CanCollide = true
+		self.Anchored = false
+		self.CFrame = CFrame.new(0, 0, 0)
+		self.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		self.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+	elseif className == "Folder" then
+		self.Visible = true
 	end
 
 	created = created + 1
@@ -634,12 +748,102 @@ function TweenService:Create(instance, info, targets)
 	}, Tween)
 end
 
+-- ===================== Drawing API =====================
+-- Subconjunto da Drawing API do executor: Rectangle, Circle e Text.
+local Drawing = {}
+Drawing.__index = Drawing
+
+local drawingCount = 0
+local createdDrawings = {}
+
+local function newDrawing(kind)
+	local drawing = setmetatable({
+		Kind = kind,
+		Visible = false,
+		Transparency = 0,
+		Thickness = 1,
+		Color = Color3.fromRGB(255, 255, 255),
+		Size = Vector2.new(0, 0),
+		Position = Vector2.new(0, 0),
+		Text = "",
+		Font = 1,
+		ZIndex = 1,
+		Filled = false,
+	}, Drawing)
+	drawingCount = drawingCount + 1
+	createdDrawings[drawingCount] = drawing
+	return drawing
+end
+
+function Drawing.new(kind)
+	return newDrawing(kind)
+end
+
+function Drawing.remove(object)
+	if object then
+		object.Visible = false
+		object.Removed = true
+	end
+end
+
+function Drawing:Remove()
+	self.Visible = false
+	self.Removed = true
+end
+
+-- ===================== players de teste =====================
 local localPlayer = Instance.new("Player")
 localPlayer.Name = "Player_7741"
 Players.LocalPlayer = localPlayer
 
+local playerGui = Instance.new("PlayerGui")
+playerGui.Name = "PlayerGui"
+playerGui.Parent = localPlayer
+
+local localCharacter = Instance.new("Model")
+localCharacter.Name = "Player_7741"
+localCharacter.Parent = localPlayer
+
+local localRoot = Instance.new("BasePart")
+localRoot.Name = "HumanoidRootPart"
+localRoot.Position = Vector3.new(0, 0, 0)
+localRoot.Parent = localCharacter
+
+local localHead = Instance.new("BasePart")
+localHead.Name = "Head"
+localHead.Position = Vector3.new(0, 3, 0)
+localHead.Parent = localCharacter
+
+local localHumanoid = Instance.new("Humanoid")
+localHumanoid.Parent = localCharacter
+
+localPlayer.Character = localCharacter
+
+-- inimigo: personagem completo 10 studs a frente, para testar ESP e aim
+local enemyPlayer = Instance.new("Player")
+enemyPlayer.Name = "Enemy_9001"
+Players.LocalPlayer = localPlayer
+
+local enemyCharacter = Instance.new("Model")
+enemyCharacter.Name = "Enemy_9001"
+
+local enemyRoot = Instance.new("BasePart")
+enemyRoot.Name = "HumanoidRootPart"
+enemyRoot.Position = Vector3.new(0, 3, -10)
+enemyRoot.Parent = enemyCharacter
+
+local enemyHead = Instance.new("BasePart")
+enemyHead.Name = "Head"
+enemyHead.Position = Vector3.new(0, 6, -10)
+enemyHead.Parent = enemyCharacter
+
+local enemyHumanoid = Instance.new("Humanoid")
+enemyHumanoid.Parent = enemyCharacter
+
+enemyPlayer.Character = enemyCharacter
+
 function Players:GetPlayers()
-	return { localPlayer }
+	return { localPlayer, enemyPlayer }
 end
 Players.PlayerAdded = makeSignal()
 Players.PlayerRemoving = makeSignal()
@@ -669,6 +873,23 @@ GuiService.SetClipboard = function() end
 
 local camera = Instance.new("Camera")
 camera.ViewportSize = Vector2.new(1920, 1080)
+camera.FieldOfView = 70
+camera.CFrame = CFrame.new(0, 5, 0)
+camera.CameraType = Enum.CameraType.Custom
+
+-- projecao simplificada: suficiente para validar o ESP
+-- depth e a componente ao longo do olhar da camara (positivo a frente)
+function camera:WorldToViewportPoint(worldPosition)
+	local cf = self.CFrame
+	local relative = worldPosition - cf.Position
+	local look = cf.LookVector
+	local depth = relative.X * look.X + relative.Y * look.Y + relative.Z * look.Z
+	local right = Vector3.new(look.Z, 0, -look.X)
+	local lateral = relative.X * right.X + relative.Z * right.Z
+	local screenX = 960 + lateral * 20
+	local screenY = 540 - relative.Y * 20
+	return Vector3.new(screenX, screenY, depth), depth > 0
+end
 
 local workspaceMock = {
 	CurrentCamera = camera,
@@ -708,6 +929,7 @@ local gameMock = {
 			StarterGui = StarterGui,
 			TweenService = TweenService,
 			CoreGui = CoreGui,
+			Workspace = workspaceMock,
 		}
 		return map[name]
 	end,
@@ -834,12 +1056,37 @@ function Roblox.install()
 	env.FontFaceWeight = FontFaceWeight
 	env.TweenInfo = TweenInfo
 	env.TweenService = TweenService
+	env.CFrame = CFrame
+	env.Ray = Ray
+	env.Drawing = Drawing
 	env.game = gameMock
 	env.workspace = workspaceMock
 	env.task = taskMock
+	-- APIs de executor simuladas: o codigo tem de correr com e sem elas
+	env.hookmetamethod = function()
+		return function()
+			return nil
+		end
+	end
+	env.hookfunction = function(old)
+		return old
+	end
+	env.checkcaller = function()
+		return false
+	end
+	env.getnamecallmethod = function()
+		return nil
+	end
+	env.setreadonly = function()
+		return true
+	end
+	env.cloneref = function(instance)
+		return instance
+	end
 	env.__mock = {
 		pump = taskMock.pump,
 		clock = taskMock.clock,
+		drawings = createdDrawings,
 	}
 
 	Roblox.env = env

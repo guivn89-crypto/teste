@@ -504,6 +504,81 @@ function Compat.hasSetClipboard()
 	end) == true
 end
 
+--- O executor tem cloneref()? Protege a referencia contra substituicao
+--- feita pelo jogo (o cliente deixa de controlar o servico).
+function Compat.hasCloneRef()
+	return safeCall(function()
+		return type(cloneref) == "function"
+	end) == true
+end
+
+--- Devolve uma referencia clonada do servico. Sem cloneref (Studio, testes)
+--- devolve a referencia original.
+function Compat.cloneRef(instance)
+	if instance == nil then
+		return nil
+	end
+	if not Compat.hasCloneRef() then
+		return instance
+	end
+	local ok, cloned = pcall(cloneref, instance)
+	if ok and cloned ~= nil then
+		return cloned
+	end
+	return instance
+end
+
+--- setreadonly(): impede o jogo de ler ou alterar a tabela.
+function Compat.setReadOnly(tbl, readonly)
+	if type(tbl) ~= "table" then
+		return false
+	end
+	local ok = safeCall(function()
+		setreadonly(tbl, readonly == true)
+	end)
+	return ok == true
+end
+
+--- O executor tem a Drawing API (ESP 2D)?
+function Compat.hasDrawing()
+	return safeCall(function()
+		return type(Drawing) == "table" and type(Drawing.new) == "function"
+	end) == true
+end
+
+--- Existe alguma API de executor? Usado para distinguir Studio de executor.
+function Compat.isStudio()
+	return not Compat.hasGetHui()
+		and not Compat.hasCloneRef()
+		and not Compat.hasDrawing()
+		and not safeCall(function()
+			return type(hookmetamethod) == "function"
+		end)
+end
+
+--- Nome aleatorio opaco para containers (evita que um scan por nome acerte).
+function Compat.randomName(prefix)
+	local suffix = ""
+	for _ = 1, 6 do
+		suffix = suffix .. string.char(string.byte("abcdefghijklmnopqrstuvwxyz0123456789", math.random(1, 36)))
+	end
+	return (prefix or "Hx") .. suffix
+end
+
+--- Devolve um servico do jogo. Workspace nao existe em todos os
+--- ambientes de teste, por isso ha fallback para o global.
+function Compat.getService(name)
+	local service = safeCall(function()
+		return game:GetService(name)
+	end)
+	if service ~= nil then
+		return service
+	end
+	return safeCall(function()
+		return rawget(_G, name)
+	end)
+end
+
 --- Copia texto para a area de transferencia (com fallback).
 function Compat.copyToClipboard(text)
 	local ok = safeCall(function()
@@ -541,7 +616,16 @@ function Compat.isMobile()
 end
 
 --- Container onde a ScreenGui vai ser parentizada.
---- Ordem: gethui() -> CoreGui -> PlayerGui -> CoreScriptGui.
+---
+--- Em executor:
+---   1. gethui() (Synapse, Fluxus, Codex)
+---   2. pasta invisivel dentro de workspace.CurrentCamera (Delta, que nao
+---      expoe gethui)
+---   PlayerGui e CoreGui nunca sao usados num executor: sao os containers
+---   que o anti-cheat varre a procura da UI.
+---
+--- Em Studio (sem executor) nao ha anti-cheat, por isso o PlayerGui serve
+--- e e o unico container onde a UI e desenhada.
 function Compat.getHudParent()
 	if Compat.hasGetHui() then
 		local gui = safeCall(function()
@@ -552,16 +636,28 @@ function Compat.getHudParent()
 		end
 	end
 
-	local coreGui = safeCall(function()
-		return game:GetService("CoreGui")
-	end)
-	if coreGui then
-		return coreGui, "CoreGui"
+	if not Compat.isStudio() then
+		-- Delta e executores sem gethui(): pasta oculta dentro da camara.
+		local camera = safeCall(function()
+			return workspace.CurrentCamera
+		end)
+		if camera then
+			local holder = safeCall(function()
+				local folder = Instance.new("Folder")
+				folder.Name = Compat.randomName("Hx")
+				folder.Parent = camera
+				return folder
+			end)
+			if holder then
+				return holder, "camera-folder"
+			end
+		end
 	end
 
+	-- Studio (sem executor): unico sitio onde a UI aparece sem anti-cheat.
 	local playerGui = safeCall(function()
 		local player = game:GetService("Players").LocalPlayer
-		return player:FindFirstChildOfClass("PlayerGui")
+		return player and player:FindFirstChildOfClass("PlayerGui")
 	end)
 	if playerGui then
 		return playerGui, "PlayerGui"
@@ -888,7 +984,7 @@ function Widgets.toggle(parent, opts)
 
 	local desc = Widgets.text(textCol, opts.description or "", 11, Theme.colors.textDim, "regular")
 	desc.Size = UDim2.new(1, 0, 0, 16)
-	desc.Position = UDim2.fromScale(0, 0)
+	desc.Position = UDim2.fromOffset(0, 18)
 	desc.Visible = opts.description ~= nil
 
 	-- switch
@@ -997,7 +1093,7 @@ function Widgets.slider(parent, opts)
 
 	local desc = Widgets.text(row, opts.description or "", 10.5, Theme.colors.textFaint, "regular")
 	desc.Size = UDim2.new(1, 0, 0, 14)
-	desc.Position = UDim2.fromScale(0, 0)
+	desc.Position = UDim2.fromOffset(0, 18)
 	desc.Visible = opts.description ~= nil
 
 	local track = Instance.new("Frame")
@@ -1124,8 +1220,7 @@ function Widgets.button(parent, opts)
 	button.Name = "Button"
 	button.AutoButtonColor = false
 	button.Text = ""
-	button.Size = opts.size or UDim2.fromScale(1, 0)
-	button.Height = opts.height or Theme.metrics.controlH
+	button.Size = opts.size or UDim2.new(1, 0, 0, opts.height or Theme.metrics.controlH)
 	button.BackgroundColor3 = variant == "primary" and Theme.colors.violetDeep
 		or (variant == "danger" and Theme.colors.danger or Theme.colors.glassLight)
 	button.BackgroundTransparency = variant == "primary" and 0.15 or 0.25
@@ -2287,9 +2382,9 @@ __MENU_HYZERLX_SOURCES["src/ui/tabs.lua"] = [==[
     src/ui/tabs.lua
     Constroi o conteudo de cada aba a partir do registry de features.
 
-    Cada aba e dividida em seccoes com ordem fixa. As features de cada
-    seccao viram widgets (toggle / slider / botao) ordenados pelo campo
-    `order` do descriptor.
+    Cada feature declara a sua `section`. A lista SECTIONS define a ordem
+    das seccoes dentro de cada aba; as features sao buscadas no registry por
+    `tab` + `section`, ordenadas pelo campo `order` do descriptor.
 ]]
 
 local Theme = require("src/ui/theme")
@@ -2298,23 +2393,23 @@ local Features = require("src/features/registry")
 
 local Tabs = {}
 
--- seccoes por aba, na ordem em que aparecem no menu
+-- ordem das seccoes por aba
 local SECTIONS = {
 	main = {
-		{ name = "Combat", features = { "auto_farm", "kill_all" } },
-		{ name = "Automation", features = { "anti_aim" } },
+		{ name = "Combat" },
 	},
 	visuals = {
-		{ name = "Overlay", features = { "esp", "esp_names", "fov" } },
-		{ name = "Lighting", features = { "fullbright", "no_fog", "bloom", "brightness" } },
+		{ name = "Overlay" },
+		{ name = "Lighting" },
 	},
 	settings = {
-		{ name = "Interface", features = { "ui_scale", "ui_opacity", "ui_animations" } },
-		{ name = "Performance", features = { "ui_speed", "ui_fps" } },
+		{ name = "Interface" },
+		{ name = "Performance" },
 	},
 	misc = {
-		{ name = "Utilities", features = { "misc_discord", "misc_jobid" } },
-		{ name = "Session", features = { "misc_reconnect", "misc_info" } },
+		{ name = "Utilities" },
+		{ name = "Session" },
+		{ name = "Protection" },
 	},
 }
 
@@ -2330,13 +2425,13 @@ function Tabs.build(body, tab)
 	local order = 0
 
 	for _, section in ipairs(sections) do
-		order = order + 1
-		local header = Widgets.section(body, section.name)
-		header.LayoutOrder = order * 100
+		local features = Features.forSection(tab, section.name)
+		if #features > 0 then
+			order = order + 1
+			local header = Widgets.section(body, section.name)
+			header.LayoutOrder = order * 100
 
-		for _, featureId in ipairs(section.features) do
-			local feature = Features.get(featureId)
-			if feature then
+			for _, feature in ipairs(features) do
 				order = order + 1
 				if feature.kind == "toggle" then
 					local row = Widgets.toggle(body, {
@@ -2411,6 +2506,20 @@ function Features.forTab(tab)
 	return out
 end
 
+--- Devolve as features de uma seccao dentro de uma aba.
+function Features.forSection(tab, section)
+	local out = {}
+	for _, spec in pairs(Features.list) do
+		if spec.tab == tab and spec.section == section then
+			table.insert(out, spec)
+		end
+	end
+	table.sort(out, function(a, b)
+		return (a.order or 0) < (b.order or 0)
+	end)
+	return out
+end
+
 function Features.get(id)
 	return Features.list[id]
 end
@@ -2425,63 +2534,238 @@ return Features
 __MENU_HYZERLX_SOURCES["src/features/visuals.lua"] = [==[
 --[[
     src/features/visuals.lua
-    ESP (highlight + nametag), Fullbright, No Shadows, No Fog, Bloom, FOV.
+    ESP (Drawing API: Box, Name, Health) + Fullbright + No Fog.
+
+    O ESP usa a Drawing API do executor, que e mais leve que instâncias
+    Roblox e por isso e o caminho indicado para mobile. Quando a Drawing API
+    nao existe (Studio), o modulo cai para Highlight + BillboardGui.
+
+    Fullbright e No Fog mexem no Lighting e sao reaplicados a cada frame:
+    o FSurv reescreve o Lighting quando muda de ciclo de dia, e sem o loop
+    o efeito desaparece em segundos.
 ]]
 
-local Players = game:GetService("Players")
-local Lighting = game:GetService("Lighting")
-local RunService = game:GetService("RunService")
-
+local Compat = require("src/ui/compat")
 local Features = require("src/features/registry")
-local Theme = require("src/ui/theme")
 local Notify = require("src/ui/notify")
+local Protect = require("src/features/protect")
+
+local Players = Compat.cloneRef(Compat.getService("Players"))
+local RunService = Compat.cloneRef(Compat.getService("RunService"))
+local Lighting = Compat.cloneRef(Compat.getService("Lighting"))
+local Workspace = Compat.cloneRef(Compat.getService("Workspace"))
 
 local VisualFeatures = {}
 
-local espActive = false
-local tracked = {}
-local connections = {}
-local originalLighting = nil
+-- --------------------------------------------------------------- configuracao
 
-local function clearTracked()
-	for _, obj in pairs(tracked) do
-		if obj and obj.Parent then
-			obj:Destroy()
+local config = {
+	esp = false,
+	espBox = true,
+	espNames = true,
+	espHealth = true,
+	fullbright = false,
+	noFog = false,
+	brightness = 1,
+}
+
+-- --------------------------------------------------------------- estado ESP
+
+local drawings = {} -- player -> { box, name, health }
+local tracked = {} -- character -> { highlight, billboard }
+local renderConnection = nil
+local lightingConnection = nil
+local originalLighting = nil
+local fogOriginal = nil
+
+local function camera()
+	return Workspace and Workspace.CurrentCamera
+end
+
+local function isEnemy(player)
+	local localPlayer = Players.LocalPlayer
+	return player ~= nil and player ~= localPlayer
+end
+
+--- Estados dos inimigos para desenho.
+local function enemyStates()
+	local list = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if isEnemy(player) and player.Character then
+			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+			local head = player.Character:FindFirstChild("Head")
+			local root = player.Character:FindFirstChild("HumanoidRootPart")
+			if humanoid and head and root and humanoid.Health > 0 then
+				list[#list + 1] = {
+					player = player,
+					character = player.Character,
+					humanoid = humanoid,
+					head = head,
+					root = root,
+				}
+			end
 		end
 	end
-	tracked = {}
+	return list
 end
 
-local function isLocalPlayer(model)
-	local player = Players:GetPlayerFromCharacter(model)
-	return player == Players.LocalPlayer
+-- ------------------------------------------------------------ ESP (Drawing)
+
+local hasDrawing = Compat.hasDrawing()
+
+local function newDrawing(kind)
+	if not hasDrawing then
+		return nil
+	end
+	local ok, drawing = pcall(function()
+		return Drawing.new(kind)
+	end)
+	if ok and drawing then
+		return drawing
+	end
+	return nil
 end
 
+local function removeDrawing(drawing)
+	if drawing == nil then
+		return
+	end
+	pcall(function()
+		drawing:Remove()
+	end)
+end
+
+--- Prepara (ou reutiliza) os objects de desenho de um jogador.
+local function drawingsFor(player)
+	local record = drawings[player]
+	if record then
+		return record
+	end
+
+	local box = newDrawing("Rectangle")
+	local name = newDrawing("Text")
+	local health = newDrawing("Rectangle")
+
+	if box then
+		box.Visible = false
+		box.Filled = false
+		box.Thickness = 1
+		box.Color = Color3.fromRGB(255, 255, 255)
+		box.ZIndex = 1
+	end
+	if name then
+		name.Visible = false
+		name.Text = player.Name
+		name.Size = Vector2.new(120, 16)
+		name.Center = true
+		name.Color = Color3.fromRGB(255, 255, 255)
+		name.Outline = true
+		name.ZIndex = 2
+	end
+	if health then
+		health.Visible = false
+		health.Filled = true
+		health.Color = Color3.fromRGB(80, 220, 120)
+		health.ZIndex = 2
+	end
+
+	record = { box = box, name = name, health = health }
+	drawings[player] = record
+	return record
+end
+
+--- Limpa os drawings de jogadores que ja nao estao no servidor.
+local function pruneDrawings()
+	for player, record in pairs(drawings) do
+		local present = false
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other == player then
+				present = true
+				break
+			end
+		end
+		if not present then
+			removeDrawing(record.box)
+			removeDrawing(record.name)
+			removeDrawing(record.health)
+			drawings[player] = nil
+		end
+	end
+end
+
+--- Desenha o ESP de um jogador a partir da posicao do Head e do Root.
+local function drawPlayer(state)
+	local cam = camera()
+	if not cam or not cam.CFrame then
+		return
+	end
+
+	local record = drawingsFor(state.player)
+	local headPoint = cam:WorldToViewportPoint(state.head.Position)
+	local rootPoint = cam:WorldToViewportPoint(state.root.Position)
+
+	if headPoint.Z <= 0 then
+		if record.box then record.box.Visible = false end
+		if record.name then record.name.Visible = false end
+		if record.health then record.health.Visible = false end
+		return
+	end
+
+	-- caixa: do Head ao Root, com uma margem lateral
+	local topY = math.min(headPoint.Y, rootPoint.Y)
+	local bottomY = math.max(headPoint.Y, rootPoint.Y)
+	local height = math.max(bottomY - topY, 8)
+	local width = math.max(height * 0.55, 6)
+	local left = headPoint.X - width / 2
+
+	if record.box then
+		record.box.Size = Vector2.new(width, height)
+		record.box.Position = Vector2.new(left, topY)
+		record.box.Visible = config.espBox
+	end
+
+	if record.name then
+		record.name.Text = state.player.Name
+		record.name.Size = Vector2.new(120, 16)
+		record.name.Position = Vector2.new(headPoint.X, topY - 14)
+		record.name.Visible = config.espNames
+	end
+
+	if record.health then
+		local ratio = state.humanoid.MaxHealth > 0
+			and math.clamp(state.humanoid.Health / state.humanoid.MaxHealth, 0, 1)
+			or 0
+		local barHeight = height * ratio
+		record.health.Size = Vector2.new(4, barHeight)
+		record.health.Position = Vector2.new(left - 7, bottomY - barHeight)
+		record.health.Color = Color3.fromRGB(
+			math.floor(255 * (1 - ratio)),
+			math.floor(90 + 165 * ratio),
+			math.floor(60)
+		)
+		record.health.Visible = config.espHealth
+	end
+end
+
+--- Fallback sem Drawing API: Highlight + BillboardGui (Studio, teste).
 local function trackCharacter(character)
-	if espActive == false then
-		return
-	end
-	if isLocalPlayer(character) then
-		return
-	end
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if not humanoid then
+	if tracked[character] then
 		return
 	end
 
 	local highlight = Instance.new("Highlight")
 	highlight.Name = "HxESP"
 	highlight.Adornee = character
-	highlight.FillColor = Theme.colors.violet
+	highlight.FillColor = Color3.fromRGB(168, 85, 247)
 	highlight.FillTransparency = 0.75
-	highlight.OutlineColor = Theme.colors.violetBright
+	highlight.OutlineColor = Color3.fromRGB(196, 132, 252)
 	highlight.OutlineTransparency = 0.1
 	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	highlight.Parent = character
 
 	local tag = Instance.new("BillboardGui")
 	tag.Name = "HxTag"
-	tag.Adornee = character:FindFirstChild("Head") or character
+	tag.Adornee = character
 	tag.Size = UDim2.fromOffset(140, 34)
 	tag.StudsOffset = Vector3.new(0, 2.4, 0)
 	tag.AlwaysOnTop = true
@@ -2492,91 +2776,126 @@ local function trackCharacter(character)
 	nameLabel.Name = "Name"
 	nameLabel.Size = UDim2.new(1, 0, 0, 16)
 	nameLabel.BackgroundTransparency = 1
-	nameLabel.Font = Theme.getFont("semibold")
 	nameLabel.Text = character.Name
 	nameLabel.TextSize = 12
-	nameLabel.TextColor3 = Theme.colors.text
+	nameLabel.TextColor3 = Color3.fromRGB(237, 235, 245)
 	nameLabel.TextStrokeTransparency = 0.55
-	nameLabel.TextStrokeColor3 = Theme.colors.bgDeep
+	nameLabel.TextStrokeColor3 = Color3.fromRGB(3, 2, 6)
 	nameLabel.TextXAlignment = Enum.TextXAlignment.Center
 	nameLabel.Parent = tag
 
-	local distLabel = Instance.new("TextLabel")
-	distLabel.Name = "Distance"
-	distLabel.Size = UDim2.new(1, 0, 0, 14)
-	distLabel.Position = UDim2.fromOffset(0, 16)
-	distLabel.BackgroundTransparency = 1
-	distLabel.Font = Theme.getFont("regular")
-	distLabel.Text = "0m"
-	distLabel.TextSize = 10.5
-	distLabel.TextColor3 = Theme.colors.pinkBright
-	distLabel.TextStrokeTransparency = 0.55
-	distLabel.TextStrokeColor3 = Theme.colors.bgDeep
-	distLabel.TextXAlignment = Enum.TextXAlignment.Center
-	distLabel.Parent = tag
+	local healthLabel = Instance.new("TextLabel")
+	healthLabel.Name = "Health"
+	healthLabel.Size = UDim2.new(1, 0, 0, 14)
+	healthLabel.Position = UDim2.fromOffset(0, 16)
+	healthLabel.BackgroundTransparency = 1
+	healthLabel.Text = "100%"
+	healthLabel.TextSize = 10.5
+	healthLabel.TextColor3 = Color3.fromRGB(80, 220, 120)
+	healthLabel.TextStrokeTransparency = 0.55
+	healthLabel.TextStrokeColor3 = Color3.fromRGB(3, 2, 6)
+	healthLabel.TextXAlignment = Enum.TextXAlignment.Center
+	healthLabel.Parent = tag
 
-	tracked[character] = { highlight = highlight, tag = tag, dist = distLabel }
+	Protect.hide(highlight)
+	Protect.hide(tag)
+	tracked[character] = { highlight = highlight, billboard = tag, health = healthLabel }
+end
 
-	table.insert(connections, RunService.RenderStepped:Connect(function()
-		local localChar = Players.LocalPlayer and Players.LocalPlayer.Character
-		local localRoot = localChar and localChar:FindFirstChild("HumanoidRootPart")
-		local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
-		if not localRoot or not head or not head:IsA("BasePart") then
-			return
+local function clearTracked()
+	for character, entry in pairs(tracked) do
+		if entry.highlight and entry.highlight.Parent then
+			entry.highlight:Destroy()
 		end
-		local dist = (head.Position - localRoot.Position).Magnitude
-		if distLabel and distLabel.Parent then
-			distLabel.Text = string.format("%.0fm", dist)
+		if entry.billboard and entry.billboard.Parent then
+			entry.billboard:Destroy()
 		end
-	end))
+	end
+	tracked = {}
+end
+
+--- Um frame de ESP.
+local function espStep()
+	if not config.esp then
+		return
+	end
+	pruneDrawings()
+
+	if hasDrawing then
+		for _, state in ipairs(enemyStates()) do
+			drawPlayer(state)
+		end
+		return
+	end
+
+	for _, state in ipairs(enemyStates()) do
+		trackCharacter(state.character)
+		local entry = tracked[state.character]
+		if entry and entry.health then
+			local ratio = state.humanoid.MaxHealth > 0
+				and math.clamp(state.humanoid.Health / state.humanoid.MaxHealth, 0, 1)
+				or 0
+			entry.health.Text = string.format("%d%%", math.floor(ratio * 100))
+			entry.health.TextColor3 = Color3.fromRGB(
+				math.floor(255 * (1 - ratio)),
+				math.floor(90 + 165 * ratio),
+				math.floor(60)
+			)
+		end
+	end
 end
 
 --- Liga/desliga o ESP.
 function VisualFeatures.setESP(enabled)
-	espActive = enabled and true or false
-	if espActive == false then
-		clearTracked()
-		for i = #connections, 1, -1 do
-			connections[i]:Disconnect()
-			table.remove(connections, i)
+	config.esp = enabled == true
+	if not config.esp then
+		for _, record in pairs(drawings) do
+			removeDrawing(record.box)
+			removeDrawing(record.name)
+			removeDrawing(record.health)
 		end
-		Notify.show("ESP disabled", "info")
+		drawings = {}
+		clearTracked()
+		Notify.show("ESP off", "info")
 		return
 	end
 
-	for _, player in ipairs(Players:GetPlayers()) do
-		if player ~= Players.LocalPlayer and player.Character then
-			trackCharacter(player.Character)
-		end
+	if renderConnection == nil then
+		renderConnection = RunService.RenderStepped:Connect(espStep)
 	end
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and not isLocalPlayer(obj) then
-			trackCharacter(obj)
-		end
-	end
-
-	table.insert(connections, Players.PlayerAdded:Connect(function(player)
-		player.CharacterAdded:Connect(function(character)
-			task.wait(0.2)
-			trackCharacter(character)
-		end)
-	end))
-
-	for _, player in ipairs(Players:GetPlayers()) do
-		if player ~= Players.LocalPlayer and player.Character then
-			task.spawn(function()
-				player.CharacterAdded:Connect(function(character)
-					task.wait(0.2)
-					trackCharacter(character)
-				end)
-			end)
-		end
-	end
-
-	Notify.show("ESP enabled", "ok")
+	Notify.show("ESP on", "ok")
 end
 
---- Guarda e restaura os valores de Lighting.
+--- Liga/desliga um elemento do ESP.
+function VisualFeatures.setESPBox(enabled)
+	config.espBox = enabled == true
+end
+
+function VisualFeatures.setESPNames(enabled)
+	config.espNames = enabled == true
+	for _, record in pairs(drawings) do
+		if record.name then
+			record.name.Visible = config.esp and enabled == true
+		end
+	end
+	for _, entry in pairs(tracked) do
+		if entry.billboard then
+			entry.billboard.Enabled = config.esp and enabled == true
+		end
+	end
+end
+
+function VisualFeatures.setESPHealth(enabled)
+	config.espHealth = enabled == true
+	for _, record in pairs(drawings) do
+		if record.health then
+			record.health.Visible = config.esp and enabled == true
+		end
+	end
+end
+
+-- ------------------------------------------------------- fullbright / neblina
+
 local function captureLighting()
 	if originalLighting then
 		return
@@ -2602,104 +2921,106 @@ local function restoreLighting()
 	originalLighting = nil
 end
 
---- Fullbright: luz maxima, sem sombras, sem neblina.
-function VisualFeatures.setFullbright(enabled)
-	captureLighting()
-	if enabled then
+--- Reaplica os valores: o FSurv reescreve o Lighting a cada ciclo de dia.
+local function lightingStep()
+	if config.fullbright then
 		Lighting.ClockTime = 14
 		Lighting.Brightness = 3
 		Lighting.Ambient = Color3.fromRGB(178, 178, 178)
 		Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
 		Lighting.GlobalShadows = false
-		VisualFeatures.setNoFog(true)
-		VisualFeatures.setBloom(true)
-		Notify.show("Fullbright enabled", "ok")
+	elseif config.brightness ~= nil then
+		Lighting.Brightness = config.brightness
+	end
+
+	if config.noFog then
+		for _, name in ipairs({ "Atmosphere", "FogEffect", "Clouds" }) do
+			local obj = Lighting:FindFirstChild(name)
+			if obj and obj.Parent then
+				if fogOriginal == nil then
+					fogOriginal = {}
+				end
+				if fogOriginal[name] == nil then
+					fogOriginal[name] = obj
+				end
+				obj.Parent = nil
+			end
+		end
+	end
+end
+
+local function ensureLightingLoop()
+	if lightingConnection ~= nil then
+		return
+	end
+	lightingConnection = RunService.Heartbeat:Connect(lightingStep)
+end
+
+--- Fullbright: luz maxima, sem sombras.
+function VisualFeatures.setFullbright(enabled)
+	captureLighting()
+	config.fullbright = enabled == true
+	if config.fullbright then
+		ensureLightingLoop()
+		Notify.show("Fullbright on", "ok")
 	else
 		restoreLighting()
-		VisualFeatures.setNoFog(false)
-		VisualFeatures.setBloom(false)
-		Notify.show("Fullbright disabled", "info")
+		Notify.show("Fullbright off", "info")
 	end
 end
 
---- Remove Atmosphere/Fog/Clouds (guarda os originais).
-local fogOriginal = nil
+--- No Fog: remove Atmosphere/FogEffect/Clouds.
 function VisualFeatures.setNoFog(enabled)
-	if enabled then
-		if not fogOriginal then
-			fogOriginal = {}
-			for _, name in ipairs({ "Atmosphere", "FogEffect", "Clouds" }) do
-				local obj = Lighting:FindFirstChild(name)
-				if obj then
-					fogOriginal[name] = obj
-					obj.Parent = nil
-				end
+	config.noFog = enabled == true
+	if config.noFog then
+		ensureLightingLoop()
+		Notify.show("No Fog on", "ok")
+		return
+	end
+	if fogOriginal then
+		for name, obj in pairs(fogOriginal) do
+			if obj and not obj.Parent then
+				obj.Parent = Lighting
 			end
 		end
-		Notify.show("Fog removed", "ok")
-	else
-		if fogOriginal then
-			for name, obj in pairs(fogOriginal) do
-				if obj and not obj.Parent then
-					obj.Parent = Lighting
-				end
-			end
-			fogOriginal = nil
-		end
+		fogOriginal = nil
 	end
-end
-
-local bloomOriginal = nil
-function VisualFeatures.setBloom(enabled)
-	if enabled then
-		if not bloomOriginal then
-			bloomOriginal = Lighting:FindFirstChildOfClass("BloomEffect")
-		end
-		local bloom = Lighting:FindFirstChild("HxBloom")
-		if not bloom then
-			bloom = Instance.new("BloomEffect")
-			bloom.Name = "HxBloom"
-			bloom.Intensity = 0.6
-			bloom.Size = 24
-			bloom.Threshold = 0.9
-			bloom.Parent = Lighting
-		end
-		Notify.show("Bloom enabled", "ok")
-	else
-		local bloom = Lighting:FindFirstChild("HxBloom")
-		if bloom then
-			bloom:Destroy()
-		end
-	end
-end
-
---- Campo de visao da camara.
-function VisualFeatures.setFOV(value)
-	local camera = workspace.CurrentCamera
-	if camera then
-		camera.FieldOfView = value
-	end
+	Notify.show("No Fog off", "info")
 end
 
 --- Brilho global.
 function VisualFeatures.setBrightness(value)
+	config.brightness = value
 	captureLighting()
-	Lighting.Brightness = value
+	if not config.fullbright then
+		Lighting.Brightness = value
+	end
 end
 
 --- Limpa tudo (unload).
 function VisualFeatures.cleanup()
-	espActive = false
+	config.esp = false
+	config.fullbright = false
+	config.noFog = false
+
+	for _, record in pairs(drawings) do
+		removeDrawing(record.box)
+		removeDrawing(record.name)
+		removeDrawing(record.health)
+	end
+	drawings = {}
 	clearTracked()
-	for i = #connections, 1, -1 do
-		connections[i]:Disconnect()
-		table.remove(connections, i)
+
+	if renderConnection then
+		renderConnection:Disconnect()
+		renderConnection = nil
 	end
+	if lightingConnection then
+		lightingConnection:Disconnect()
+		lightingConnection = nil
+	end
+
 	restoreLighting()
-	local bloom = Lighting:FindFirstChild("HxBloom")
-	if bloom then
-		bloom:Destroy()
-	end
 	if fogOriginal then
 		for name, obj in pairs(fogOriginal) do
 			if obj and not obj.Parent then
@@ -2710,13 +3031,16 @@ function VisualFeatures.cleanup()
 	end
 end
 
+-- ------------------------------------------------------------------- registo
+
 Features.register({
 	id = "esp",
 	tab = "visuals",
+	section = "Overlay",
 	kind = "toggle",
 	order = 1,
-	label = "ESP Box",
-	description = "Highlight + nametag",
+	label = "ESP",
+	description = "Box, nome e vida dos inimigos",
 	default = false,
 	onChange = function(value)
 		VisualFeatures.setESP(value)
@@ -2724,27 +3048,53 @@ Features.register({
 })
 
 Features.register({
-	id = "esp_names",
+	id = "esp_box",
 	tab = "visuals",
+	section = "Overlay",
 	kind = "toggle",
 	order = 2,
-	label = "ESP Names",
-	description = "Nome e distancia",
+	label = "ESP Box",
+	description = "Caixa a volta do corpo",
 	default = true,
 	onChange = function(value)
-		for character, entry in pairs(tracked) do
-			if entry.tag then
-				entry.tag.Enabled = value
-			end
-		end
+		VisualFeatures.setESPBox(value)
+	end,
+})
+
+Features.register({
+	id = "esp_names",
+	tab = "visuals",
+	section = "Overlay",
+	kind = "toggle",
+	order = 3,
+	label = "ESP Names",
+	description = "Nome do inimigo",
+	default = true,
+	onChange = function(value)
+		VisualFeatures.setESPNames(value)
+	end,
+})
+
+Features.register({
+	id = "esp_health",
+	tab = "visuals",
+	section = "Overlay",
+	kind = "toggle",
+	order = 4,
+	label = "ESP Health",
+	description = "Barra de vida",
+	default = true,
+	onChange = function(value)
+		VisualFeatures.setESPHealth(value)
 	end,
 })
 
 Features.register({
 	id = "fullbright",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "toggle",
-	order = 3,
+	order = 5,
 	label = "Fullbright",
 	description = "Luz maxima no mapa",
 	default = false,
@@ -2756,10 +3106,11 @@ Features.register({
 Features.register({
 	id = "no_fog",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "toggle",
-	order = 4,
+	order = 6,
 	label = "No Fog",
-	description = "Remove Atmosphere e Clouds",
+	description = "Remove Atmosphere e neblina",
 	default = false,
 	onChange = function(value)
 		VisualFeatures.setNoFog(value)
@@ -2767,23 +3118,11 @@ Features.register({
 })
 
 Features.register({
-	id = "bloom",
-	tab = "visuals",
-	kind = "toggle",
-	order = 5,
-	label = "Bloom",
-	description = "Bloom suave nas luzes",
-	default = false,
-	onChange = function(value)
-		VisualFeatures.setBloom(value)
-	end,
-})
-
-Features.register({
 	id = "fov",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "slider",
-	order = 6,
+	order = 7,
 	label = "Field of View",
 	min = 30,
 	max = 120,
@@ -2793,15 +3132,19 @@ Features.register({
 		return string.format("%d", v)
 	end,
 	onChange = function(value)
-		VisualFeatures.setFOV(value)
+		local cam = camera()
+		if cam then
+			cam.FieldOfView = value
+		end
 	end,
 })
 
 Features.register({
 	id = "brightness",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "slider",
-	order = 7,
+	order = 8,
 	label = "Brightness",
 	min = 0,
 	max = 5,
@@ -2821,196 +3164,1039 @@ return VisualFeatures
 __MENU_HYZERLX_SOURCES["src/features/combat.lua"] = [==[
 --[[
     src/features/combat.lua
-    Kill All (NPCs do workspace) e Auto Farm (mira no NPC mais proximo).
+    Combate PvP: Silent Aim, Aimbot suave e Hitbox Expander.
+
+    Silent Aim: o hook de __namecall reescreve o argumento de mira dos
+    raycasts do jogo (Raycast / FindPartOnRayWithIgnoreList) para o Head do
+    alvo. O jogo continua a usar o seu proprio metodo de deteccao: apenas o
+    ponto de mira e substituido.
+
+    Aimbot: desloca a Camera com CFrame:Lerp, com suavizacao e FOV.
+
+    Hitbox Expander: aumenta a hitbox do inimigo e trava a velocidade para
+    nao o lancar no ar.
 ]]
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-
+local Compat = require("src/ui/compat")
 local Features = require("src/features/registry")
 local Notify = require("src/ui/notify")
+local Protect = require("src/features/protect")
+
+local Players = Compat.cloneRef(Compat.getService("Players"))
+local RunService = Compat.cloneRef(Compat.getService("RunService"))
+local UserInputService = Compat.cloneRef(Compat.getService("UserInputService"))
+-- a referencia crua e a clonada: o `self` que chega ao hook e sempre a
+-- instancia real, por isso a comparacao nao pode ser por identidade
+local WorkspaceRaw = Compat.getService("Workspace")
+local Workspace = Compat.cloneRef(WorkspaceRaw)
 
 local Combat = {}
 
-local farmRunning = false
-local farmThread = nil
+-- --------------------------------------------------------------- configuracao
 
---- Elimina todos os NPCs com Humanoid no workspace.
-function Combat.killAll()
-	local killed = 0
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("Model") then
-			local humanoid = obj:FindFirstChildOfClass("Humanoid")
-			if humanoid and humanoid.Health > 0 then
-				local player = Players:GetPlayerFromCharacter(obj)
-				if not player then
-					humanoid.Health = 0
-					killed = killed + 1
-				end
+local config = {
+	silentAim = false,
+	aimbot = false,
+	hitbox = false,
+	fov = 120,
+	hitChance = 90,
+	smooth = 8,
+	hitboxScale = 1.6,
+}
+
+-- ------------------------------------------------------------- alvo e estado
+
+local target = nil
+local expanded = {} -- character -> { parts = {...}, sizes = {...} }
+local highlights = {} -- character -> Highlight
+local renderConnection = nil
+local aimHandlerId = nil
+
+-- forward declarations (as funcoes abaixo usam-se entre si)
+local aimbotStep
+local hitboxStep
+local expandCharacter
+local lockVelocity
+local markTarget
+
+local function camera()
+	return WorkspaceRaw and WorkspaceRaw.CurrentCamera
+end
+
+--- O valor e um Vector3 (e nao uma table qualquer)?
+local function isVector3(value)
+	if type(value) ~= "table" then
+		return false
+	end
+	return type(value.X) == "number" and type(value.Y) == "number" and type(value.Z) == "number"
+end
+
+--- O receiver do namecall e o Workspace?
+--- Nao pode ser por identidade: cloneref devolve um proxy distinto.
+local function isWorkspace(instance)
+	if instance == nil then
+		return false
+	end
+	if instance == WorkspaceRaw or instance == Workspace then
+		return true
+	end
+	local className = instance.ClassName
+	if className == "Workspace" then
+		return true
+	end
+	-- fallback: o proprio objecto tem os metodos de raycast do Workspace
+	return type(instance.Raycast) == "function" or type(instance.FindPartOnRayWithIgnoreList) == "function"
+end
+
+local function localCharacter()
+	local player = Players.LocalPlayer
+	return player and player.Character
+end
+
+local function isEnemy(player)
+	local localPlayer = Players.LocalPlayer
+	return player ~= nil and player ~= localPlayer
+end
+
+--- Caracteres dos outros jogadores (sem o local).
+local function enemies()
+	local list = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if isEnemy(player) and player.Character then
+			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+			local head = player.Character:FindFirstChild("Head")
+			if humanoid and head and humanoid.Health > 0 then
+				list[#list + 1] = {
+					player = player,
+					character = player.Character,
+					humanoid = humanoid,
+					head = head,
+				}
 			end
 		end
 	end
-	Notify.show(string.format("Kill All: %d NPC eliminados", killed), killed > 0 and "ok" or "info")
+	return list
 end
 
---- Procura o NPC com Humanoid mais proximo do jogador.
-local function nearestNPC()
-	local player = Players.LocalPlayer
-	local character = player and player.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root then
-		return nil
+--- Angulo (graus) entre a direccao da camara e o ponto indicado.
+local function angleTo(point)
+	local cam = camera()
+	if not cam or not cam.CFrame then
+		return 180
 	end
-	local best, bestDist = nil, math.huge
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("Model") then
-			local humanoid = obj:FindFirstChildOfClass("Humanoid")
-			local hrp = obj:FindFirstChild("HumanoidRootPart")
-			if humanoid and hrp and humanoid.Health > 0 then
-				if not Players:GetPlayerFromCharacter(obj) then
-					local dist = (hrp.Position - root.Position).Magnitude
-					if dist < bestDist then
-						best, bestDist = obj, dist
-					end
-				end
-			end
+	local origin = cam.CFrame.Position
+	local look = cam.CFrame.LookVector
+	local delta = point - origin
+	if delta.Magnitude < 0.001 then
+		return 0
+	end
+	local dot = look:Dot(delta.Unit)
+	if dot > 1 then
+		dot = 1
+	elseif dot < -1 then
+		dot = -1
+	end
+	return math.deg(math.acos(dot))
+end
+
+--- Escolhe o inimigo mais alinhado com a mira dentro do FOV.
+local function pickTarget()
+	local best = nil
+	local bestAngle = config.fov
+	for _, enemy in ipairs(enemies()) do
+		local angle = angleTo(enemy.head.Position)
+		if angle < bestAngle then
+			best = enemy
+			bestAngle = angle
 		end
 	end
 	return best
 end
 
---- Auto Farm: teleporte para o NPC mais proximo e ataca com a ferramenta equipada.
-function Combat.setAutoFarm(enabled)
-	farmRunning = enabled and true or false
-	if farmRunning == false then
-		if farmThread then
-			task.cancel(farmThread)
-			farmThread = nil
-		end
-		Notify.show("Auto Farm off", "info")
-		return
+--- O tiro desta chamada deve acertar? (hit chance)
+local function rollHit()
+	return math.random() * 100 <= config.hitChance
+end
+
+-- --------------------------------------------------------------- tunaveis
+
+--- Campo de visao da selecao de alvo (graus).
+function Combat.setFov(value)
+	config.fov = value
+end
+
+--- Probabilidade de o tiro acertar (0-100).
+function Combat.setHitChance(value)
+	config.hitChance = value
+end
+
+--- Velocidade de interpolacao da camara.
+function Combat.setSmooth(value)
+	config.smooth = value
+end
+
+--- Multiplicador da hitbox (1.0 = tamanho original).
+function Combat.setHitboxScale(value)
+	config.hitboxScale = value
+end
+
+-- --------------------------------------------------------------- silent aim
+
+--- Reescreve os argumentos de um raycast para apontar ao Head do alvo.
+--- @return boolean handled, table args
+local function rewriteAim(self, method, args)
+	if not config.silentAim then
+		return false
+	end
+	if not isWorkspace(self) then
+		return false
+	end
+	if method ~= "Raycast" and method ~= "FindPartOnRayWithIgnoreList" then
+		return false
 	end
 
-	Notify.show("Auto Farm on", "ok")
+	local current = target or pickTarget()
+	if not current then
+		return false
+	end
+	-- as chamadas do proprio menu nao sao reescritas
+	if Protect.isSelfCaller() then
+		return false
+	end
+	if not rollHit() then
+		return false
+	end
 
-	farmThread = task.spawn(function()
-		while farmRunning do
-			local ok, err = pcall(function()
-				local player = Players.LocalPlayer
-				local character = player and player.Character
-				local root = character and character:FindFirstChild("HumanoidRootPart")
-				if not root then
-					return
-				end
-				local target = nearestNPC()
-				if not target then
-					return
-				end
-				local targetRoot = target:FindFirstChild("HumanoidRootPart")
-				if not targetRoot then
-					return
-				end
-				local humanoid = target:FindFirstChildOfClass("Humanoid")
-				if humanoid and humanoid.Health <= 0 then
-					return
-				end
-				-- posiciona atras do alvo
-				root.CFrame = targetRoot.CFrame * CFrame.new(0, 0, -3.2)
-				-- ataca com a ferramenta equipada
-				local tool = character:FindFirstChildOfClass("Tool")
-				if tool then
-					tool:Activate()
-				end
-			end)
-			if not ok then
-				-- ignora erros de frame e continua
-			end
-			task.wait(0.12)
+	local headPosition = current.head.Position
+	local newArgs = {}
+	for index = 1, args.n do
+		newArgs[index] = args[index]
+	end
+
+	if method == "Raycast" then
+		-- Raycast(origin, direction, params)
+		local origin = args[1]
+		local direction = args[2]
+		if not isVector3(origin) or not isVector3(direction) then
+			return false
 		end
+		local delta = headPosition - origin
+		if delta.Magnitude < 0.001 then
+			return false
+		end
+		newArgs[2] = delta.Unit * direction.Magnitude
+		return true, newArgs
+	end
+
+	-- FindPartOnRayWithIgnoreList(ray, ignoreList)
+	local ray = args[1]
+	local ignore = args[2]
+	if ray == nil or not isVector3(ray.Origin) or not isVector3(ray.Direction) then
+		return false
+	end
+	local delta = headPosition - ray.Origin
+	if delta.Magnitude < 0.001 then
+		return false
+	end
+	newArgs[1] = Ray.new(ray.Origin, delta.Unit * ray.Direction.Magnitude)
+	-- o alvo tem de sair da lista de ignorados
+	local filtered = {}
+	if type(ignore) == "table" then
+		for _, item in ipairs(ignore) do
+			if item ~= current.character then
+				filtered[#filtered + 1] = item
+			end
+		end
+	end
+	newArgs[2] = filtered
+	return true, newArgs
+end
+
+function Combat.setSilentAim(enabled)
+	config.silentAim = enabled == true
+	if config.silentAim then
+		if aimHandlerId == nil then
+			aimHandlerId = Protect.onNameCall(rewriteAim)
+		end
+		Notify.show("Silent Aim on", "ok")
+	else
+		target = nil
+		if aimHandlerId ~= nil then
+			Protect.offNameCall(aimHandlerId)
+			aimHandlerId = nil
+		end
+		Notify.show("Silent Aim off", "info")
+	end
+end
+
+-- ----------------------------------------------------------------- aimbot
+
+--- Roda a cada frame: escolhe alvo e move a camara com suavizacao.
+aimbotStep = function(dt)
+	if not config.aimbot then
+		return
+	end
+	local cam = camera()
+	if not cam or not cam.CFrame then
+		return
+	end
+	local current = pickTarget()
+	if not current then
+		return
+	end
+	target = current
+
+	local origin = cam.CFrame.Position
+	local goal = CFrame.lookAt(origin, current.head.Position)
+	local alpha = math.clamp(dt * config.smooth, 0, 1)
+	cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+end
+
+function Combat.setAimbot(enabled)
+	config.aimbot = enabled == true
+	if config.aimbot then
+		Combat.ensureRenderLoop()
+		Notify.show("Aimbot on", "ok")
+	else
+		target = nil
+		Notify.show("Aimbot off", "info")
+	end
+end
+
+--- Liga o loop de render se ja nao estiver ligado.
+function Combat.ensureRenderLoop()
+	if renderConnection ~= nil then
+		return
+	end
+	renderConnection = RunService.RenderStepped:Connect(function(dt)
+		aimbotStep(dt)
+		hitboxStep()
 	end)
 end
 
-Features.register({
-	id = "auto_farm",
-	tab = "main",
-	kind = "toggle",
-	order = 1,
-	label = "Auto Farm",
-	description = "Perseguicao e ataque automatico",
-	default = false,
-	onChange = function(value)
-		Combat.setAutoFarm(value)
-	end,
-})
+-- --------------------------------------------------------- hitbox expander
 
-Features.register({
-	id = "kill_all",
-	tab = "main",
-	kind = "button",
-	order = 2,
-	label = "Kill All",
-	description = "Elimina todos os NPCs do mapa",
-	icon = "skull",
-	onClick = function()
-		Combat.killAll()
-	end,
-})
+--- Partes que definem a hitbox de um character.
+local HITBOX_PARTS = { "HumanoidRootPart", "Head", "UpperTorso", "Torso" }
 
-Features.register({
-	id = "anti_aim",
-	tab = "main",
-	kind = "toggle",
-	order = 3,
-	label = "Anti-Aim",
-	description = "Rotacao continua do character",
-	default = false,
-	onChange = function(value)
-		Combat.setAntiAim(value)
-	end,
-})
+expandCharacter = function(character)
+	local record = expanded[character]
+	if record == nil then
+		record = { parts = {}, sizes = {}, canCollide = {} }
+		expanded[character] = record
+	end
 
---- Anti-Aim: roda o HumanoidRootPart continuamente.
-local antiAimConnection = nil
-function Combat.setAntiAim(enabled)
-	if enabled then
-		if antiAimConnection then
-			return
-		end
-		local angle = 0
-		antiAimConnection = RunService.RenderStepped:Connect(function(dt)
-			local player = Players.LocalPlayer
-			local character = player and player.Character
-			local root = character and character:FindFirstChild("HumanoidRootPart")
-			if not root then
-				return
+	for _, name in ipairs(HITBOX_PARTS) do
+		local part = character:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			if record.sizes[part] == nil then
+				record.sizes[part] = part.Size
+				record.parts[#record.parts + 1] = part
+				-- a colisao off evita que a fisica lance o alvo
+				record.canCollide[part] = part.CanCollide
+				part.CanCollide = false
 			end
-			angle = angle + dt * 540
-			local cf = root.CFrame
-			root.CFrame = CFrame.new(cf.Position) * CFrame.Angles(0, math.rad(angle), 0) * cf.Rotation
-		end)
-		Notify.show("Anti-Aim on", "ok")
-	else
-		if antiAimConnection then
-			antiAimConnection:Disconnect()
-			antiAimConnection = nil
+			local size = record.sizes[part]
+			part.Size = Vector3.new(
+				size.X * config.hitboxScale,
+				size.Y * config.hitboxScale,
+				size.Z * config.hitboxScale
+			)
 		end
-		Notify.show("Anti-Aim off", "info")
+	end
+end
+
+--- Trava a velocidade: sem isto o personagem e atirado para o ar quando a
+--- hitbox cresce. A colisao e desligada nas partes expandidas para que a
+--- fisica nao empurre o alvo.
+lockVelocity = function(character)
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return
+	end
+	local velocity = root.AssemblyLinearVelocity
+	if velocity and velocity.Magnitude > 0.01 then
+		root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+	end
+	local angular = root.AssemblyAngularVelocity
+	if angular and angular.Magnitude > 0.01 then
+		root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+	end
+end
+
+function Combat.setHitboxExpander(enabled)
+	config.hitbox = enabled == true
+	if not config.hitbox then
+		for character, record in pairs(expanded) do
+			for index, part in ipairs(record.parts) do
+				local size = record.sizes[part]
+				if part.Parent and size then
+					part.Size = size
+				end
+				if part.Parent and record.canCollide[part] ~= nil then
+					part.CanCollide = record.canCollide[part]
+				end
+			end
+		end
+		expanded = {}
+		for character, highlight in pairs(highlights) do
+			if highlight.Parent then
+				highlight:Destroy()
+			end
+			highlights[character] = nil
+		end
+		Notify.show("Hitbox Expander off", "info")
+		return
+	end
+
+	for _, enemy in ipairs(enemies()) do
+		expandCharacter(enemy.character)
+		lockVelocity(enemy.character)
+		markTarget(enemy.character)
+	end
+	Combat.ensureRenderLoop()
+	Notify.show("Hitbox Expander on", "ok")
+end
+
+--- Destaque vermelho no alvo expandido (indica onde esta a hitbox grande).
+markTarget = function(character)
+	if highlights[character] then
+		return
+	end
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "HxHitbox"
+	highlight.Adornee = character
+	highlight.FillColor = Color3.fromRGB(255, 60, 60)
+	highlight.FillTransparency = 0.75
+	highlight.OutlineColor = Color3.fromRGB(255, 40, 40)
+	highlight.OutlineTransparency = 0.1
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.Parent = character
+	Protect.hide(highlight)
+	highlights[character] = highlight
+end
+
+--- Actualiza as hitboxes expandidas a cada frame (mantem o tamanho, trava a
+--- velocidade e cobre inimigos que entram depois).
+hitboxStep = function()
+	if not config.hitbox then
+		return
+	end
+	for _, enemy in ipairs(enemies()) do
+		expandCharacter(enemy.character)
+		lockVelocity(enemy.character)
+		markTarget(enemy.character)
 	end
 end
 
 function Combat.cleanup()
-	farmRunning = false
-	if farmThread then
-		task.cancel(farmThread)
-		farmThread = nil
+	if renderConnection then
+		renderConnection:Disconnect()
+		renderConnection = nil
 	end
-	if antiAimConnection then
-		antiAimConnection:Disconnect()
-		antiAimConnection = nil
+	if aimHandlerId then
+		Protect.offNameCall(aimHandlerId)
+		aimHandlerId = nil
+	end
+	config.silentAim = false
+	config.aimbot = false
+	Combat.setHitboxExpander(false)
+	if renderConnection then
+		renderConnection:Disconnect()
+		renderConnection = nil
 	end
 end
 
+-- ------------------------------------------------------------------- registo
+
+Features.register({
+	id = "silent_aim",
+	tab = "main",
+	section = "Combat",
+	kind = "toggle",
+	order = 1,
+	label = "Silent Aim",
+	description = "Mira assistida no Head do inimigo",
+	default = false,
+	onChange = function(value)
+		Combat.setSilentAim(value)
+	end,
+})
+
+Features.register({
+	id = "aim_fov",
+	tab = "main",
+	section = "Combat",
+	kind = "slider",
+	order = 2,
+	label = "Aim FOV",
+	description = "Campo de visao da selecao de alvo",
+	min = 30,
+	max = 360,
+	step = 5,
+	default = 120,
+	format = function(v)
+		return string.format("%d", v)
+	end,
+	onChange = function(value)
+		Combat.setFov(value)
+	end,
+})
+
+Features.register({
+	id = "hit_chance",
+	tab = "main",
+	section = "Combat",
+	kind = "slider",
+	order = 3,
+	label = "Hit Chance",
+	description = "Probabilidade de o tiro acertar",
+	min = 10,
+	max = 100,
+	step = 5,
+	default = 90,
+	format = function(v)
+		return string.format("%d%%", v)
+	end,
+	onChange = function(value)
+		Combat.setHitChance(value)
+	end,
+})
+
+Features.register({
+	id = "aimbot",
+	tab = "main",
+	section = "Combat",
+	kind = "toggle",
+	order = 4,
+	label = "Aimbot",
+	description = "Camera segue o alvo com suavizacao",
+	default = false,
+	onChange = function(value)
+		Combat.setAimbot(value)
+	end,
+})
+
+Features.register({
+	id = "aim_smooth",
+	tab = "main",
+	section = "Combat",
+	kind = "slider",
+	order = 5,
+	label = "Aim Smooth",
+	description = "Velocidade de interpolacao da camara",
+	min = 1,
+	max = 30,
+	step = 1,
+	default = 8,
+	format = function(v)
+		return string.format("%d", v)
+	end,
+	onChange = function(value)
+		Combat.setSmooth(value)
+	end,
+})
+
+Features.register({
+	id = "hitbox_expander",
+	tab = "main",
+	section = "Combat",
+	kind = "toggle",
+	order = 6,
+	label = "Hitbox Expander",
+	description = "Aumenta a hitbox do inimigo",
+	default = false,
+	onChange = function(value)
+		Combat.setHitboxExpander(value)
+	end,
+})
+
+Features.register({
+	id = "hitbox_scale",
+	tab = "main",
+	section = "Combat",
+	kind = "slider",
+	order = 7,
+	label = "Hitbox Scale",
+	description = "Multiplicador da hitbox",
+	min = 100,
+	max = 300,
+	step = 10,
+	default = 160,
+	format = function(v)
+		return string.format("%d%%", v)
+	end,
+	onChange = function(value)
+		Combat.setHitboxScale(value / 100)
+	end,
+})
+
 return Combat
+
+]==]
+__MENU_HYZERLX_SOURCES["src/features/protect.lua"] = [==[
+--[[
+    src/features/protect.lua
+    Camada de bypass: hook global de __namecall, bloqueio de scans da UI,
+    anti-kick e bloqueio de remotes de report/ban.
+
+    O hook e instalado uma unica vez e serve todos os modulos: o combat
+    regista um handler para Raycast/FindPartOnRayWithIgnoreList e a UI
+    regista os seus containers para que um scan por nome nao os encontre.
+
+    Convencao de checkcaller(): nao e igual em todos os executores. Uns
+    devolvem true quando a chamada vem do jogo, outros devolvem false.
+    GAME_CALLER_IS_TRUE fixa a convencao usada aqui; trocar o valor e uma
+    linha se o executor usar a convencao oposta.
+]]
+
+local Compat = require("src/ui/compat")
+local Features = require("src/features/registry")
+
+local Protect = {}
+
+Protect.enabled = true
+Protect.blockScans = true
+Protect.antiKick = true
+Protect.blockReports = true
+
+Protect.GAME_CALLER_IS_TRUE = false
+
+Protect.hiddenInstances = setmetatable({}, { __mode = "k" })
+Protect.protectedContainers = setmetatable({}, { __mode = "k" })
+Protect.handlers = {}
+
+Protect.hooked = false
+Protect.old = nil
+
+-- nomes que um anti-cheat procura dentro de containers de GUI
+Protect.blockedNames = {
+	ESP = true,
+	Esp = true,
+	ESPBox = true,
+	Silent = true,
+	SilentAim = true,
+	MenuHyzerlx = true,
+	Hyzerlx = true,
+	Hx = true,
+}
+
+-- fragmentos: o anti-cheat procura por prefixo, nao por nome exacto
+Protect.scanTokens = {
+	"esp",
+	"silent",
+	"menu",
+	"hyzerlx",
+	"hitbox",
+	"aimbot",
+	"exploit",
+	"drawing",
+	"silentaim",
+}
+
+-- fragmentos de nome de remote que recebem report/ban do anti-cheat
+Protect.reportNames = {
+	"report",
+	"anticheat",
+	"anti_cheat",
+	"ban",
+	"flag",
+	"cheat",
+	"exploit",
+}
+
+-- a referencia crua e a clonada: o `self` que chega ao hook e sempre a
+-- instancia real, por isso a comparacao nao pode ser por identidade
+local PlayersRaw = Compat.getService("Players")
+local Players = Compat.cloneRef(PlayersRaw)
+
+-- ------------------------------------------------------------------ utils
+
+local function lowerName(instance)
+	if instance == nil then
+		return ""
+	end
+	local name = rawget(instance, "Name")
+	if type(name) ~= "string" then
+		local ok, value = pcall(function()
+			return instance.Name
+		end)
+		name = ok and value or nil
+	end
+	if type(name) ~= "string" then
+		return ""
+	end
+	return string.lower(name)
+end
+
+--- A chamada actual vem do codigo do jogo (e nao do proprio exploit)?
+--- nil quando o executor nao expoe checkcaller().
+---
+--- A polaridade nao e a mesma em todos os executores, por isso
+--- GAME_CALLER_IS_TRUE a fixa. Em Synapse e Delta checkcaller() devolve
+--- false quando quem chama e o jogo.
+function Protect.isGameCaller()
+	local ok, result = pcall(function()
+		return checkcaller()
+	end)
+	if not ok or type(result) ~= "boolean" then
+		return nil
+	end
+	if Protect.GAME_CALLER_IS_TRUE then
+		return result
+	end
+	return not result
+end
+
+--- A chamada actual vem do proprio menu (e nao do jogo)?
+--- Usado para isolar handlers: as chamadas internas do menu nao devem ser
+--- reescritas pelo silent aim.
+function Protect.isSelfCaller()
+	local caller = Protect.isGameCaller()
+	if caller == nil then
+		return false
+	end
+	return not caller
+end
+
+--- Um scan so interessa quando o alvo e um dos nossos containers.
+function Protect.isProtected(instance)
+	if instance == nil then
+		return false
+	end
+	return Protect.protectedContainers[instance] == true
+end
+
+--- O container e um dos sites onde o jogo procura GUIs?
+function Protect.isGuiContainer(instance)
+	if instance == nil then
+		return false
+	end
+	if Protect.isProtected(instance) then
+		return true
+	end
+	local name = lowerName(instance)
+	return name == "coregui" or name == "playergui" or name == "corescriptgui"
+end
+
+--- O nome procurado esta na lista negra?
+--- O scan do anti-cheat procura por prefixo ("ESP", "Silent", "Menu") e
+--- nao por nome exacto, por isso a regra e por fragmento.
+function Protect.shouldHideName(name)
+	if type(name) ~= "string" or name == "" then
+		return false
+	end
+	if Protect.blockedNames[name] then
+		return true
+	end
+	-- prefixo nosso (pasta da camara, highlights, tags)
+	if string.sub(name, 1, 2) == "Hx" then
+		return true
+	end
+	local lower = string.lower(name)
+	for _, token in ipairs(Protect.scanTokens) do
+		if string.find(lower, token, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+--- O remote e de report/ban?
+function Protect.isReportRemote(instance)
+	local name = lowerName(instance)
+	if name == "" then
+		return false
+	end
+	for _, token in ipairs(Protect.reportNames) do
+		if string.find(name, token, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+--- Regista um container para que os filhos dele nao aparecam num scan.
+function Protect.protectContainer(instance)
+	if instance == nil then
+		return false
+	end
+	Protect.protectedContainers[instance] = true
+	return true
+end
+
+--- Esconde uma instancia (a UI e os highlights criados pelo menu).
+function Protect.hide(instance)
+	if instance == nil then
+		return false
+	end
+	Protect.hiddenInstances[instance] = true
+	return true
+end
+
+--- Uma instancia esta dentro de outra que escondemos?
+local function isUnderHidden(instance)
+	local current = instance
+	local guard = 0
+	while current ~= nil and guard < 32 do
+		guard = guard + 1
+		if Protect.hiddenInstances[current] then
+			return true
+		end
+		local parent = rawget(current, "Parent")
+		if parent == nil then
+			local ok, value = pcall(function()
+				return current.Parent
+			end)
+			parent = ok and value or nil
+		end
+		current = parent
+	end
+	return false
+end
+
+--- Remove do resultado tudo o que o menu criou.
+function Protect.filterInstances(list)
+	if type(list) ~= "table" then
+		return {}
+	end
+	local out = {}
+	for _, item in ipairs(list) do
+		if not isUnderHidden(item) then
+			out[#out + 1] = item
+		end
+	end
+	return out
+end
+
+--- Trava as tabelas estaticas contra leitura/escrita pelo jogo.
+function Protect.lockState()
+	Compat.setReadOnly(Protect.blockedNames, true)
+	Compat.setReadOnly(Protect.scanTokens, true)
+	Compat.setReadOnly(Protect.reportNames, true)
+end
+
+-- ------------------------------------------------------------------- hook
+
+local function dispatchScan(self, method, args)
+	if not Protect.blockScans then
+		return false
+	end
+
+	-- FindFirstChild por nome: o bloqueio e incondicional. O nosso codigo
+	-- nunca procura estes nomes (usa Head, HumanoidRootPart, Torso...), por
+	-- isso nao ha colateral. E funciona em qualquer executor, porque nao
+	-- depende da polaridade do checkcaller().
+	if method == "FindFirstChild" or method == "FindFirstChildOfClass" then
+		return Protect.shouldHideName(args[1])
+	end
+
+	-- GetChildren/GetDescendants: nao ha nome para filtrar, por isso
+	-- decide-se pela natureza do container.
+	if method == "GetChildren" or method == "GetDescendants" then
+		-- container do proprio menu: esvaziamos, e o que o spec pede
+		if Protect.isProtected(self) then
+			return true
+		end
+		-- CoreGui/PlayerGui: devolvemos a lista sem os nossos objectos
+		if Protect.isGuiContainer(self) then
+			return "filter"
+		end
+		return false
+	end
+
+	return false
+end
+
+local function dispatchRemote(self, method)
+	if not Protect.blockReports then
+		return false
+	end
+	if method ~= "FireServer" and method ~= "InvokeServer" then
+		return false
+	end
+	return Protect.isReportRemote(self)
+end
+
+local function dispatchKick(self, method)
+	if not Protect.antiKick then
+		return false
+	end
+	if method ~= "Kick" then
+		return false
+	end
+	local localPlayer = PlayersRaw and PlayersRaw.LocalPlayer
+	if localPlayer == nil then
+		return false
+	end
+	return self == localPlayer or self == (Players and Players.LocalPlayer)
+end
+
+--- Instala o hook global de __namecall.
+function Protect.install()
+	if Protect.hooked then
+		return true
+	end
+
+	-- setreadonly antes do hook
+	Protect.lockState()
+
+	local ok = pcall(function()
+		local old
+		old = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			if method == nil then
+				return old(self, ...)
+			end
+
+			local args = table.pack(...)
+
+			-- handlers registados pelo combat (silent aim)
+			for index = 1, #Protect.handlers do
+				local handler = Protect.handlers[index]
+				local handled, newArgs = handler(self, method, args)
+				if handled then
+					return old(self, table.unpack(newArgs, 1, args.n))
+				end
+			end
+
+			if Protect.enabled then
+				local scan = dispatchScan(self, method, args)
+				if scan == true then
+					-- container do menu: esvaziado, sem nada a devolver
+					if method == "GetChildren" or method == "GetDescendants" then
+						return {}
+					end
+					return nil
+				end
+				if scan == "filter" then
+					-- CoreGui/PlayerGui: devolvemos a lista sem os nossos
+					if method == "GetChildren" or method == "GetDescendants" then
+						return Protect.filterInstances(old(self, ...))
+					end
+				end
+				if dispatchRemote(self, method) then
+					return nil
+				end
+				if dispatchKick(self, method) then
+					return nil
+				end
+			end
+
+			return old(self, ...)
+		end)
+		Protect.old = old
+	end)
+
+	if not ok then
+		return false
+	end
+
+	-- setreadonly depois do hook
+	Protect.lockState()
+
+	Protect.hooked = true
+	return true
+end
+
+--- Regista um handler de namecall. fn(self, method, args) -> handled, newArgs
+--- Devolve um id que pode ser passado a Protect.offNameCall.
+function Protect.onNameCall(handler)
+	table.insert(Protect.handlers, handler)
+	return #Protect.handlers
+end
+
+--- Remove um handler registado.
+function Protect.offNameCall(id)
+	local handler = Protect.handlers[id]
+	if handler == nil then
+		return false
+	end
+	table.remove(Protect.handlers, id)
+	return true
+end
+
+--- Liga/desliga a proteccao sem perder o hook.
+function Protect.setEnabled(enabled)
+	Protect.enabled = enabled == true
+end
+
+-- --------------------------------------------------------------- anti-kick
+
+local oldKick = nil
+
+--- Anula o Kick do LocalPlayer.
+function Protect.installAntiKick()
+	if oldKick ~= nil then
+		return true
+	end
+	local ok = pcall(function()
+		local kick = PlayersRaw.LocalPlayer.Kick
+		oldKick = hookfunction(kick, function() end)
+	end)
+	return ok == true
+end
+
+--- Repoe o Kick original.
+function Protect.restoreAntiKick()
+	if oldKick == nil then
+		return false
+	end
+	pcall(function()
+		hookfunction(oldKick, oldKick)
+	end)
+	oldKick = nil
+	return true
+end
+
+Features.register({
+	id = "protect_scan",
+	tab = "misc",
+	section = "Protection",
+	kind = "toggle",
+	order = 1,
+	label = "Block Scans",
+	description = "Oculta a UI a scans por nome",
+	default = true,
+	onChange = function(value)
+		Protect.blockScans = value == true
+	end,
+})
+
+Features.register({
+	id = "protect_kick",
+	tab = "misc",
+	section = "Protection",
+	kind = "toggle",
+	order = 2,
+	label = "Anti-Kick",
+	description = "Anula o Kick do LocalPlayer",
+	default = true,
+	onChange = function(value)
+		Protect.antiKick = value == true
+		if value then
+			Protect.installAntiKick()
+		else
+			Protect.restoreAntiKick()
+		end
+	end,
+})
+
+Features.register({
+	id = "protect_report",
+	tab = "misc",
+	section = "Protection",
+	kind = "toggle",
+	order = 3,
+	label = "Block Report",
+	description = "Bloqueia remotes de report/ban",
+	default = true,
+	onChange = function(value)
+		Protect.blockReports = value == true
+	end,
+})
+
+return Protect
 
 ]==]
 __MENU_HYZERLX_SOURCES["src/features/settings.lua"] = [==[
@@ -3094,6 +4280,7 @@ end
 Features.register({
 	id = "ui_scale",
 	tab = "settings",
+	section = "Interface",
 	kind = "slider",
 	order = 1,
 	label = "UI Scale",
@@ -3113,6 +4300,7 @@ Features.register({
 Features.register({
 	id = "ui_opacity",
 	tab = "settings",
+	section = "Interface",
 	kind = "slider",
 	order = 2,
 	label = "Background Opacity",
@@ -3132,6 +4320,7 @@ Features.register({
 Features.register({
 	id = "ui_animations",
 	tab = "settings",
+	section = "Interface",
 	kind = "toggle",
 	order = 3,
 	label = "Animations",
@@ -3146,6 +4335,7 @@ Features.register({
 Features.register({
 	id = "ui_speed",
 	tab = "settings",
+	section = "Performance",
 	kind = "slider",
 	order = 4,
 	label = "Animation Speed",
@@ -3165,6 +4355,7 @@ Features.register({
 Features.register({
 	id = "ui_fps",
 	tab = "settings",
+	section = "Performance",
 	kind = "toggle",
 	order = 5,
 	label = "FPS Counter",
@@ -3240,6 +4431,7 @@ end
 Features.register({
 	id = "misc_discord",
 	tab = "misc",
+	section = "Utilities",
 	kind = "button",
 	order = 1,
 	label = "Copy Discord",
@@ -3253,6 +4445,7 @@ Features.register({
 Features.register({
 	id = "misc_jobid",
 	tab = "misc",
+	section = "Utilities",
 	kind = "button",
 	order = 2,
 	label = "Copy Server ID",
@@ -3266,6 +4459,7 @@ Features.register({
 Features.register({
 	id = "misc_reconnect",
 	tab = "misc",
+	section = "Session",
 	kind = "button",
 	order = 3,
 	label = "Reconnect",
@@ -3279,6 +4473,7 @@ Features.register({
 Features.register({
 	id = "misc_info",
 	tab = "misc",
+	section = "Session",
 	kind = "button",
 	order = 4,
 	label = "Session Info",
@@ -3314,6 +4509,12 @@ function Init.boot()
 	local Theme = require("src/ui/theme")
 	local Widgets = require("src/ui/widgets")
 
+	-- a proteccao e a primeira coisa: o hook de __namecall e global e tem de
+	-- estar activo antes de a UI existir, senao ha uma janela em que um
+	-- scan consegue encontrar o nosso container
+	local Protect = require("src/features/protect")
+	Protect.install()
+
 	-- importa os modulos de features para registarem os seus descriptors
 	require("src/features/visuals")
 	require("src/features/combat")
@@ -3324,6 +4525,12 @@ function Init.boot()
 
 	local screenGui, hudSource = Compat.createScreenGui("MenuHyzerlx")
 	local env = Compat.detect()
+
+	-- a UI e o seu container ficam invisiveis a scans por nome
+	Protect.hide(screenGui)
+	if screenGui.Parent then
+		Protect.protectContainer(screenGui.Parent)
+	end
 
 	Notify.attach(screenGui)
 
@@ -3422,6 +4629,7 @@ local MODULE_FILES = {
 	["src/features/registry"] = "src/features/registry.lua",
 	["src/features/visuals"] = "src/features/visuals.lua",
 	["src/features/combat"] = "src/features/combat.lua",
+	["src/features/protect"] = "src/features/protect.lua",
 	["src/features/settings"] = "src/features/settings.lua",
 	["src/features/misc"] = "src/features/misc.lua",
 	["src/init"] = "src/init.lua",

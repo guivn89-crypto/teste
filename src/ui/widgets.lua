@@ -113,7 +113,7 @@ function Widgets.toggle(parent, opts)
 
 	local desc = Widgets.text(textCol, opts.description or "", 11, Theme.colors.textDim, "regular")
 	desc.Size = UDim2.new(1, 0, 0, 16)
-	desc.Position = UDim2.fromScale(0, 0)
+	desc.Position = UDim2.fromOffset(0, 18)
 	desc.Visible = opts.description ~= nil
 
 	-- switch
@@ -222,7 +222,7 @@ function Widgets.slider(parent, opts)
 
 	local desc = Widgets.text(row, opts.description or "", 10.5, Theme.colors.textFaint, "regular")
 	desc.Size = UDim2.new(1, 0, 0, 14)
-	desc.Position = UDim2.fromScale(0, 0)
+	desc.Position = UDim2.fromOffset(0, 18)
 	desc.Visible = opts.description ~= nil
 
 	local track = Instance.new("Frame")
@@ -349,8 +349,7 @@ function Widgets.button(parent, opts)
 	button.Name = "Button"
 	button.AutoButtonColor = false
 	button.Text = ""
-	button.Size = opts.size or UDim2.fromScale(1, 0)
-	button.Height = opts.height or Theme.metrics.controlH
+	button.Size = opts.size or UDim2.new(1, 0, 0, opts.height or Theme.metrics.controlH)
 	button.BackgroundColor3 = variant == "primary" and Theme.colors.violetDeep
 		or (variant == "danger" and Theme.colors.danger or Theme.colors.glassLight)
 	button.BackgroundTransparency = variant == "primary" and 0.15 or 0.25

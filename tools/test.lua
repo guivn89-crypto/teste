@@ -123,6 +123,7 @@ local modulePaths = {
 	"src/features/registry",
 	"src/features/visuals",
 	"src/features/combat",
+	"src/features/protect",
 	"src/features/settings",
 	"src/features/misc",
 	"src/init",
@@ -147,10 +148,15 @@ if registry then
 	check("aba misc tem features", #registry.forTab("misc") >= 2)
 	check("ESP registado", registry.get("esp") ~= nil)
 	check("Fullbright registado", registry.get("fullbright") ~= nil)
-	check("Kill All registado", registry.get("kill_all") ~= nil)
-	check("Auto Farm registado", registry.get("auto_farm") ~= nil)
+	check("Silent Aim registado", registry.get("silent_aim") ~= nil)
+	check("Aimbot registado", registry.get("aimbot") ~= nil)
+	check("Hitbox Expander registado", registry.get("hitbox_expander") ~= nil)
+	check("Block Scans registado", registry.get("protect_scan") ~= nil)
 	check("UI Scale registado", registry.get("ui_scale") ~= nil)
 	check("NO FOG registado", registry.get("no_fog") ~= nil)
+	check("seccao Combat tem features", #registry.forSection("main", "Combat") >= 3)
+	check("seccao Overlay tem features", #registry.forSection("visuals", "Overlay") >= 3)
+	check("seccao Protection tem features", #registry.forSection("misc", "Protection") >= 3)
 end
 
 -- 3) boot
@@ -165,6 +171,12 @@ if ok and instance then
 	local gui = instance.gui
 	check("ScreenGui criada", gui ~= nil)
 	check("ScreenGui tem parent", gui ~= nil and gui.Parent ~= nil)
+
+	-- a UI fica escondida a scans: container protegido e instancia marcada
+	local protect = loaded["src/features/protect"]
+	check("UI escondida", protect.hiddenInstances[gui] == true)
+	check("container da UI protegido", protect.isProtected(gui.Parent) == true)
+	check("container e opaco ao scan", protect.isGuiContainer(gui.Parent) == true)
 
 	check("Root frame existe", findByName(gui, "Root") ~= nil)
 	check("janela existe", findByName(gui, "Window") ~= nil)
@@ -223,15 +235,99 @@ if ok and instance then
 		visuals.setFullbright(true)
 		visuals.setFullbright(false)
 	end)))
+	check("No Fog liga/desliga sem erro", (pcall(function()
+		visuals.setNoFog(true)
+		visuals.setNoFog(false)
+	end)))
+
+	-- ESP via Drawing API: box, nome e barra de vida
+	local before = 0
+	for _ in pairs(env.__mock.drawings) do
+		before = before + 1
+	end
+	visuals.setESP(true)
+	env.game:GetService("RunService").RenderStepped:fire(0.016)
+	local after = 0
+	local visibleCount = 0
+	for _, drawing in pairs(env.__mock.drawings) do
+		after = after + 1
+		if drawing.Visible then
+			visibleCount = visibleCount + 1
+		end
+	end
+	check("ESP cria box, nome e barra de vida", after - before == 3, after - before)
+	check("ESP desenha os objectos", visibleCount == 3, visibleCount)
+	visuals.setESP(false)
 
 	local combat = loaded["src/features/combat"]
-	check("Auto Farm liga/desliga sem erro", (pcall(function()
-		combat.setAutoFarm(true)
-		combat.setAutoFarm(false)
+	check("Silent Aim liga/desliga sem erro", (pcall(function()
+		combat.setSilentAim(true)
+		combat.setSilentAim(false)
 	end)))
-	check("Kill All sem erro", (pcall(function()
-		combat.killAll()
+	check("Aimbot liga/desliga sem erro", (pcall(function()
+		combat.setAimbot(true)
+		combat.setAimbot(false)
 	end)))
+	check("Hitbox Expander liga/desliga sem erro", (pcall(function()
+		combat.setHitboxExpander(true)
+		combat.setHitboxExpander(false)
+	end)))
+
+	check("proteccao instala sem erro", (pcall(function()
+		protect.install()
+	end)))
+	check("nome bloqueado reconhecido", protect.shouldHideName("ESP") == true)
+	check("nome normal nao bloqueado", protect.shouldHideName("Workspace") == false)
+	check("prefixo do menu bloqueado", protect.shouldHideName("Hxteste") == true)
+	check("nome do jogo nao bloqueado", protect.shouldHideName("Head") == false)
+	check("remote de report reconhecido", protect.isReportRemote({ Name = "ReportPlayer" }) == true)
+	check("remote normal nao reconhecido", protect.isReportRemote({ Name = "GunFire" }) == false)
+
+	-- silent aim: o raycast e reescrito para o Head do inimigo
+	local handlerCount = #protect.handlers
+	combat.setSilentAim(true)
+	combat.setHitChance(100) -- determinismo: sem o rng no teste
+	check("silent aim regista handler", #protect.handlers == handlerCount + 1)
+
+	local enemy = env.game:GetService("Players"):GetPlayers()[2]
+	local enemyHead = enemy.Character:FindFirstChild("Head")
+	local origin = env.Vector3.new(0, 5, 0)
+	local rayArgs = table.pack(origin, env.Vector3.new(0, 0, -1), nil)
+	local handled, newArgs = protect.handlers[#protect.handlers](env.workspace, "Raycast", rayArgs)
+	check("raycast reescrito", handled == true)
+	if handled then
+		local expected = (enemyHead.Position - origin).Unit
+		check("raycast aponta ao Head do inimigo",
+			tostring(newArgs[2]) == tostring(expected),
+			tostring(newArgs[2]))
+	end
+
+	local ray = env.Ray.new(origin, env.Vector3.new(0, 0, -1))
+	local rayHandled, rayArgs = protect.handlers[#protect.handlers](
+		env.workspace,
+		"FindPartOnRayWithIgnoreList",
+		table.pack(ray, {})
+	)
+	check("FindPartOnRayWithIgnoreList reescrito", rayHandled == true)
+	if rayHandled then
+		check("ray aponta ao Head do inimigo",
+			tostring(rayArgs[1].Direction) == tostring((enemyHead.Position - origin).Unit),
+			tostring(rayArgs[1].Direction))
+	end
+
+	combat.setSilentAim(false)
+	check("silent aim remove o handler", #protect.handlers == handlerCount)
+
+	-- hitbox expander: a hitbox cresce e volta ao tamanho original
+	local enemyRoot = enemy.Character:FindFirstChild("HumanoidRootPart")
+	local originalSize = enemyRoot.Size
+	local originalCollide = enemyRoot.CanCollide
+	combat.setHitboxExpander(true)
+	check("hitbox expandida", enemyRoot.Size.X > originalSize.X, tostring(enemyRoot.Size.X))
+	check("colisao desligada na hitbox", enemyRoot.CanCollide == false)
+	combat.setHitboxExpander(false)
+	check("hitbox restaurada", enemyRoot.Size.X == originalSize.X, tostring(enemyRoot.Size.X))
+	check("colisao restaurada", enemyRoot.CanCollide == originalCollide)
 
 	local settings = loaded["src/features/settings"]
 	check("Settings sem erro", (pcall(function()
@@ -256,6 +352,8 @@ if ok and instance then
 	check("hud parent resolve", compat.getHudParent() ~= nil)
 	check("clipboard guard sem crash", compat.copyToClipboard("teste") ~= nil)
 	check("sem APIs de executor = executa", compat.hasGetHui() == false)
+	check("cloneref degrada para a referencia original", compat.cloneRef(env.game) == env.game)
+	check("Drawing API presente", compat.hasDrawing() == true)
 
 	-- 7) intro
 	print("[7] intro")

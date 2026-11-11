@@ -2,9 +2,9 @@
     src/ui/tabs.lua
     Constroi o conteudo de cada aba a partir do registry de features.
 
-    Cada aba e dividida em seccoes com ordem fixa. As features de cada
-    seccao viram widgets (toggle / slider / botao) ordenados pelo campo
-    `order` do descriptor.
+    Cada feature declara a sua `section`. A lista SECTIONS define a ordem
+    das seccoes dentro de cada aba; as features sao buscadas no registry por
+    `tab` + `section`, ordenadas pelo campo `order` do descriptor.
 ]]
 
 local Theme = require("src/ui/theme")
@@ -13,23 +13,23 @@ local Features = require("src/features/registry")
 
 local Tabs = {}
 
--- seccoes por aba, na ordem em que aparecem no menu
+-- ordem das seccoes por aba
 local SECTIONS = {
 	main = {
-		{ name = "Combat", features = { "auto_farm", "kill_all" } },
-		{ name = "Automation", features = { "anti_aim" } },
+		{ name = "Combat" },
 	},
 	visuals = {
-		{ name = "Overlay", features = { "esp", "esp_names", "fov" } },
-		{ name = "Lighting", features = { "fullbright", "no_fog", "bloom", "brightness" } },
+		{ name = "Overlay" },
+		{ name = "Lighting" },
 	},
 	settings = {
-		{ name = "Interface", features = { "ui_scale", "ui_opacity", "ui_animations" } },
-		{ name = "Performance", features = { "ui_speed", "ui_fps" } },
+		{ name = "Interface" },
+		{ name = "Performance" },
 	},
 	misc = {
-		{ name = "Utilities", features = { "misc_discord", "misc_jobid" } },
-		{ name = "Session", features = { "misc_reconnect", "misc_info" } },
+		{ name = "Utilities" },
+		{ name = "Session" },
+		{ name = "Protection" },
 	},
 }
 
@@ -45,13 +45,13 @@ function Tabs.build(body, tab)
 	local order = 0
 
 	for _, section in ipairs(sections) do
-		order = order + 1
-		local header = Widgets.section(body, section.name)
-		header.LayoutOrder = order * 100
+		local features = Features.forSection(tab, section.name)
+		if #features > 0 then
+			order = order + 1
+			local header = Widgets.section(body, section.name)
+			header.LayoutOrder = order * 100
 
-		for _, featureId in ipairs(section.features) do
-			local feature = Features.get(featureId)
-			if feature then
+			for _, feature in ipairs(features) do
 				order = order + 1
 				if feature.kind == "toggle" then
 					local row = Widgets.toggle(body, {

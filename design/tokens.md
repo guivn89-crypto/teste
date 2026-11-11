@@ -98,9 +98,9 @@ De baixo para cima:
 | `eye` | Visuals |
 | `gear` | Settings |
 | `spark` | Misc |
-| `bolt` | marca e Auto Farm |
-| `skull` | Kill All |
-| `crosshair` / `target` | ESP e mira |
+| `bolt` | marca e Silent Aim |
+| `skull` | Hitbox Expander |
+| `crosshair` / `target` | ESP e Silent Aim |
 | `sun` | luz |
 | `power` | unload |
 | `link` | Discord |

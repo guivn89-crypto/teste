@@ -52,6 +52,7 @@ end
 Features.register({
 	id = "misc_discord",
 	tab = "misc",
+	section = "Utilities",
 	kind = "button",
 	order = 1,
 	label = "Copy Discord",
@@ -65,6 +66,7 @@ Features.register({
 Features.register({
 	id = "misc_jobid",
 	tab = "misc",
+	section = "Utilities",
 	kind = "button",
 	order = 2,
 	label = "Copy Server ID",
@@ -78,6 +80,7 @@ Features.register({
 Features.register({
 	id = "misc_reconnect",
 	tab = "misc",
+	section = "Session",
 	kind = "button",
 	order = 3,
 	label = "Reconnect",
@@ -91,6 +94,7 @@ Features.register({
 Features.register({
 	id = "misc_info",
 	tab = "misc",
+	section = "Session",
 	kind = "button",
 	order = 4,
 	label = "Session Info",

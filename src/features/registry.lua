@@ -30,6 +30,20 @@ function Features.forTab(tab)
 	return out
 end
 
+--- Devolve as features de uma seccao dentro de uma aba.
+function Features.forSection(tab, section)
+	local out = {}
+	for _, spec in pairs(Features.list) do
+		if spec.tab == tab and spec.section == section then
+			table.insert(out, spec)
+		end
+	end
+	table.sort(out, function(a, b)
+		return (a.order or 0) < (b.order or 0)
+	end)
+	return out
+end
+
 function Features.get(id)
 	return Features.list[id]
 end

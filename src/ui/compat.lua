@@ -121,6 +121,81 @@ function Compat.hasSetClipboard()
 	end) == true
 end
 
+--- O executor tem cloneref()? Protege a referencia contra substituicao
+--- feita pelo jogo (o cliente deixa de controlar o servico).
+function Compat.hasCloneRef()
+	return safeCall(function()
+		return type(cloneref) == "function"
+	end) == true
+end
+
+--- Devolve uma referencia clonada do servico. Sem cloneref (Studio, testes)
+--- devolve a referencia original.
+function Compat.cloneRef(instance)
+	if instance == nil then
+		return nil
+	end
+	if not Compat.hasCloneRef() then
+		return instance
+	end
+	local ok, cloned = pcall(cloneref, instance)
+	if ok and cloned ~= nil then
+		return cloned
+	end
+	return instance
+end
+
+--- setreadonly(): impede o jogo de ler ou alterar a tabela.
+function Compat.setReadOnly(tbl, readonly)
+	if type(tbl) ~= "table" then
+		return false
+	end
+	local ok = safeCall(function()
+		setreadonly(tbl, readonly == true)
+	end)
+	return ok == true
+end
+
+--- O executor tem a Drawing API (ESP 2D)?
+function Compat.hasDrawing()
+	return safeCall(function()
+		return type(Drawing) == "table" and type(Drawing.new) == "function"
+	end) == true
+end
+
+--- Existe alguma API de executor? Usado para distinguir Studio de executor.
+function Compat.isStudio()
+	return not Compat.hasGetHui()
+		and not Compat.hasCloneRef()
+		and not Compat.hasDrawing()
+		and not safeCall(function()
+			return type(hookmetamethod) == "function"
+		end)
+end
+
+--- Nome aleatorio opaco para containers (evita que um scan por nome acerte).
+function Compat.randomName(prefix)
+	local suffix = ""
+	for _ = 1, 6 do
+		suffix = suffix .. string.char(string.byte("abcdefghijklmnopqrstuvwxyz0123456789", math.random(1, 36)))
+	end
+	return (prefix or "Hx") .. suffix
+end
+
+--- Devolve um servico do jogo. Workspace nao existe em todos os
+--- ambientes de teste, por isso ha fallback para o global.
+function Compat.getService(name)
+	local service = safeCall(function()
+		return game:GetService(name)
+	end)
+	if service ~= nil then
+		return service
+	end
+	return safeCall(function()
+		return rawget(_G, name)
+	end)
+end
+
 --- Copia texto para a area de transferencia (com fallback).
 function Compat.copyToClipboard(text)
 	local ok = safeCall(function()
@@ -158,7 +233,16 @@ function Compat.isMobile()
 end
 
 --- Container onde a ScreenGui vai ser parentizada.
---- Ordem: gethui() -> CoreGui -> PlayerGui -> CoreScriptGui.
+---
+--- Em executor:
+---   1. gethui() (Synapse, Fluxus, Codex)
+---   2. pasta invisivel dentro de workspace.CurrentCamera (Delta, que nao
+---      expoe gethui)
+---   PlayerGui e CoreGui nunca sao usados num executor: sao os containers
+---   que o anti-cheat varre a procura da UI.
+---
+--- Em Studio (sem executor) nao ha anti-cheat, por isso o PlayerGui serve
+--- e e o unico container onde a UI e desenhada.
 function Compat.getHudParent()
 	if Compat.hasGetHui() then
 		local gui = safeCall(function()
@@ -169,16 +253,28 @@ function Compat.getHudParent()
 		end
 	end
 
-	local coreGui = safeCall(function()
-		return game:GetService("CoreGui")
-	end)
-	if coreGui then
-		return coreGui, "CoreGui"
+	if not Compat.isStudio() then
+		-- Delta e executores sem gethui(): pasta oculta dentro da camara.
+		local camera = safeCall(function()
+			return workspace.CurrentCamera
+		end)
+		if camera then
+			local holder = safeCall(function()
+				local folder = Instance.new("Folder")
+				folder.Name = Compat.randomName("Hx")
+				folder.Parent = camera
+				return folder
+			end)
+			if holder then
+				return holder, "camera-folder"
+			end
+		end
 	end
 
+	-- Studio (sem executor): unico sitio onde a UI aparece sem anti-cheat.
 	local playerGui = safeCall(function()
 		local player = game:GetService("Players").LocalPlayer
-		return player:FindFirstChildOfClass("PlayerGui")
+		return player and player:FindFirstChildOfClass("PlayerGui")
 	end)
 	if playerGui then
 		return playerGui, "PlayerGui"

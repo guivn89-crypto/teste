@@ -1,62 +1,237 @@
 --[[
     src/features/visuals.lua
-    ESP (highlight + nametag), Fullbright, No Shadows, No Fog, Bloom, FOV.
+    ESP (Drawing API: Box, Name, Health) + Fullbright + No Fog.
+
+    O ESP usa a Drawing API do executor, que e mais leve que instâncias
+    Roblox e por isso e o caminho indicado para mobile. Quando a Drawing API
+    nao existe (Studio), o modulo cai para Highlight + BillboardGui.
+
+    Fullbright e No Fog mexem no Lighting e sao reaplicados a cada frame:
+    o FSurv reescreve o Lighting quando muda de ciclo de dia, e sem o loop
+    o efeito desaparece em segundos.
 ]]
 
-local Players = game:GetService("Players")
-local Lighting = game:GetService("Lighting")
-local RunService = game:GetService("RunService")
-
+local Compat = require("src/ui/compat")
 local Features = require("src/features/registry")
-local Theme = require("src/ui/theme")
 local Notify = require("src/ui/notify")
+local Protect = require("src/features/protect")
+
+local Players = Compat.cloneRef(Compat.getService("Players"))
+local RunService = Compat.cloneRef(Compat.getService("RunService"))
+local Lighting = Compat.cloneRef(Compat.getService("Lighting"))
+local Workspace = Compat.cloneRef(Compat.getService("Workspace"))
 
 local VisualFeatures = {}
 
-local espActive = false
-local tracked = {}
-local connections = {}
-local originalLighting = nil
+-- --------------------------------------------------------------- configuracao
 
-local function clearTracked()
-	for _, obj in pairs(tracked) do
-		if obj and obj.Parent then
-			obj:Destroy()
+local config = {
+	esp = false,
+	espBox = true,
+	espNames = true,
+	espHealth = true,
+	fullbright = false,
+	noFog = false,
+	brightness = 1,
+}
+
+-- --------------------------------------------------------------- estado ESP
+
+local drawings = {} -- player -> { box, name, health }
+local tracked = {} -- character -> { highlight, billboard }
+local renderConnection = nil
+local lightingConnection = nil
+local originalLighting = nil
+local fogOriginal = nil
+
+local function camera()
+	return Workspace and Workspace.CurrentCamera
+end
+
+local function isEnemy(player)
+	local localPlayer = Players.LocalPlayer
+	return player ~= nil and player ~= localPlayer
+end
+
+--- Estados dos inimigos para desenho.
+local function enemyStates()
+	local list = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if isEnemy(player) and player.Character then
+			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+			local head = player.Character:FindFirstChild("Head")
+			local root = player.Character:FindFirstChild("HumanoidRootPart")
+			if humanoid and head and root and humanoid.Health > 0 then
+				list[#list + 1] = {
+					player = player,
+					character = player.Character,
+					humanoid = humanoid,
+					head = head,
+					root = root,
+				}
+			end
 		end
 	end
-	tracked = {}
+	return list
 end
 
-local function isLocalPlayer(model)
-	local player = Players:GetPlayerFromCharacter(model)
-	return player == Players.LocalPlayer
+-- ------------------------------------------------------------ ESP (Drawing)
+
+local hasDrawing = Compat.hasDrawing()
+
+local function newDrawing(kind)
+	if not hasDrawing then
+		return nil
+	end
+	local ok, drawing = pcall(function()
+		return Drawing.new(kind)
+	end)
+	if ok and drawing then
+		return drawing
+	end
+	return nil
 end
 
+local function removeDrawing(drawing)
+	if drawing == nil then
+		return
+	end
+	pcall(function()
+		drawing:Remove()
+	end)
+end
+
+--- Prepara (ou reutiliza) os objects de desenho de um jogador.
+local function drawingsFor(player)
+	local record = drawings[player]
+	if record then
+		return record
+	end
+
+	local box = newDrawing("Rectangle")
+	local name = newDrawing("Text")
+	local health = newDrawing("Rectangle")
+
+	if box then
+		box.Visible = false
+		box.Filled = false
+		box.Thickness = 1
+		box.Color = Color3.fromRGB(255, 255, 255)
+		box.ZIndex = 1
+	end
+	if name then
+		name.Visible = false
+		name.Text = player.Name
+		name.Size = Vector2.new(120, 16)
+		name.Center = true
+		name.Color = Color3.fromRGB(255, 255, 255)
+		name.Outline = true
+		name.ZIndex = 2
+	end
+	if health then
+		health.Visible = false
+		health.Filled = true
+		health.Color = Color3.fromRGB(80, 220, 120)
+		health.ZIndex = 2
+	end
+
+	record = { box = box, name = name, health = health }
+	drawings[player] = record
+	return record
+end
+
+--- Limpa os drawings de jogadores que ja nao estao no servidor.
+local function pruneDrawings()
+	for player, record in pairs(drawings) do
+		local present = false
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other == player then
+				present = true
+				break
+			end
+		end
+		if not present then
+			removeDrawing(record.box)
+			removeDrawing(record.name)
+			removeDrawing(record.health)
+			drawings[player] = nil
+		end
+	end
+end
+
+--- Desenha o ESP de um jogador a partir da posicao do Head e do Root.
+local function drawPlayer(state)
+	local cam = camera()
+	if not cam or not cam.CFrame then
+		return
+	end
+
+	local record = drawingsFor(state.player)
+	local headPoint = cam:WorldToViewportPoint(state.head.Position)
+	local rootPoint = cam:WorldToViewportPoint(state.root.Position)
+
+	if headPoint.Z <= 0 then
+		if record.box then record.box.Visible = false end
+		if record.name then record.name.Visible = false end
+		if record.health then record.health.Visible = false end
+		return
+	end
+
+	-- caixa: do Head ao Root, com uma margem lateral
+	local topY = math.min(headPoint.Y, rootPoint.Y)
+	local bottomY = math.max(headPoint.Y, rootPoint.Y)
+	local height = math.max(bottomY - topY, 8)
+	local width = math.max(height * 0.55, 6)
+	local left = headPoint.X - width / 2
+
+	if record.box then
+		record.box.Size = Vector2.new(width, height)
+		record.box.Position = Vector2.new(left, topY)
+		record.box.Visible = config.espBox
+	end
+
+	if record.name then
+		record.name.Text = state.player.Name
+		record.name.Size = Vector2.new(120, 16)
+		record.name.Position = Vector2.new(headPoint.X, topY - 14)
+		record.name.Visible = config.espNames
+	end
+
+	if record.health then
+		local ratio = state.humanoid.MaxHealth > 0
+			and math.clamp(state.humanoid.Health / state.humanoid.MaxHealth, 0, 1)
+			or 0
+		local barHeight = height * ratio
+		record.health.Size = Vector2.new(4, barHeight)
+		record.health.Position = Vector2.new(left - 7, bottomY - barHeight)
+		record.health.Color = Color3.fromRGB(
+			math.floor(255 * (1 - ratio)),
+			math.floor(90 + 165 * ratio),
+			math.floor(60)
+		)
+		record.health.Visible = config.espHealth
+	end
+end
+
+--- Fallback sem Drawing API: Highlight + BillboardGui (Studio, teste).
 local function trackCharacter(character)
-	if espActive == false then
-		return
-	end
-	if isLocalPlayer(character) then
-		return
-	end
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if not humanoid then
+	if tracked[character] then
 		return
 	end
 
 	local highlight = Instance.new("Highlight")
 	highlight.Name = "HxESP"
 	highlight.Adornee = character
-	highlight.FillColor = Theme.colors.violet
+	highlight.FillColor = Color3.fromRGB(168, 85, 247)
 	highlight.FillTransparency = 0.75
-	highlight.OutlineColor = Theme.colors.violetBright
+	highlight.OutlineColor = Color3.fromRGB(196, 132, 252)
 	highlight.OutlineTransparency = 0.1
 	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	highlight.Parent = character
 
 	local tag = Instance.new("BillboardGui")
 	tag.Name = "HxTag"
-	tag.Adornee = character:FindFirstChild("Head") or character
+	tag.Adornee = character
 	tag.Size = UDim2.fromOffset(140, 34)
 	tag.StudsOffset = Vector3.new(0, 2.4, 0)
 	tag.AlwaysOnTop = true
@@ -67,91 +242,126 @@ local function trackCharacter(character)
 	nameLabel.Name = "Name"
 	nameLabel.Size = UDim2.new(1, 0, 0, 16)
 	nameLabel.BackgroundTransparency = 1
-	nameLabel.Font = Theme.getFont("semibold")
 	nameLabel.Text = character.Name
 	nameLabel.TextSize = 12
-	nameLabel.TextColor3 = Theme.colors.text
+	nameLabel.TextColor3 = Color3.fromRGB(237, 235, 245)
 	nameLabel.TextStrokeTransparency = 0.55
-	nameLabel.TextStrokeColor3 = Theme.colors.bgDeep
+	nameLabel.TextStrokeColor3 = Color3.fromRGB(3, 2, 6)
 	nameLabel.TextXAlignment = Enum.TextXAlignment.Center
 	nameLabel.Parent = tag
 
-	local distLabel = Instance.new("TextLabel")
-	distLabel.Name = "Distance"
-	distLabel.Size = UDim2.new(1, 0, 0, 14)
-	distLabel.Position = UDim2.fromOffset(0, 16)
-	distLabel.BackgroundTransparency = 1
-	distLabel.Font = Theme.getFont("regular")
-	distLabel.Text = "0m"
-	distLabel.TextSize = 10.5
-	distLabel.TextColor3 = Theme.colors.pinkBright
-	distLabel.TextStrokeTransparency = 0.55
-	distLabel.TextStrokeColor3 = Theme.colors.bgDeep
-	distLabel.TextXAlignment = Enum.TextXAlignment.Center
-	distLabel.Parent = tag
+	local healthLabel = Instance.new("TextLabel")
+	healthLabel.Name = "Health"
+	healthLabel.Size = UDim2.new(1, 0, 0, 14)
+	healthLabel.Position = UDim2.fromOffset(0, 16)
+	healthLabel.BackgroundTransparency = 1
+	healthLabel.Text = "100%"
+	healthLabel.TextSize = 10.5
+	healthLabel.TextColor3 = Color3.fromRGB(80, 220, 120)
+	healthLabel.TextStrokeTransparency = 0.55
+	healthLabel.TextStrokeColor3 = Color3.fromRGB(3, 2, 6)
+	healthLabel.TextXAlignment = Enum.TextXAlignment.Center
+	healthLabel.Parent = tag
 
-	tracked[character] = { highlight = highlight, tag = tag, dist = distLabel }
+	Protect.hide(highlight)
+	Protect.hide(tag)
+	tracked[character] = { highlight = highlight, billboard = tag, health = healthLabel }
+end
 
-	table.insert(connections, RunService.RenderStepped:Connect(function()
-		local localChar = Players.LocalPlayer and Players.LocalPlayer.Character
-		local localRoot = localChar and localChar:FindFirstChild("HumanoidRootPart")
-		local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
-		if not localRoot or not head or not head:IsA("BasePart") then
-			return
+local function clearTracked()
+	for character, entry in pairs(tracked) do
+		if entry.highlight and entry.highlight.Parent then
+			entry.highlight:Destroy()
 		end
-		local dist = (head.Position - localRoot.Position).Magnitude
-		if distLabel and distLabel.Parent then
-			distLabel.Text = string.format("%.0fm", dist)
+		if entry.billboard and entry.billboard.Parent then
+			entry.billboard:Destroy()
 		end
-	end))
+	end
+	tracked = {}
+end
+
+--- Um frame de ESP.
+local function espStep()
+	if not config.esp then
+		return
+	end
+	pruneDrawings()
+
+	if hasDrawing then
+		for _, state in ipairs(enemyStates()) do
+			drawPlayer(state)
+		end
+		return
+	end
+
+	for _, state in ipairs(enemyStates()) do
+		trackCharacter(state.character)
+		local entry = tracked[state.character]
+		if entry and entry.health then
+			local ratio = state.humanoid.MaxHealth > 0
+				and math.clamp(state.humanoid.Health / state.humanoid.MaxHealth, 0, 1)
+				or 0
+			entry.health.Text = string.format("%d%%", math.floor(ratio * 100))
+			entry.health.TextColor3 = Color3.fromRGB(
+				math.floor(255 * (1 - ratio)),
+				math.floor(90 + 165 * ratio),
+				math.floor(60)
+			)
+		end
+	end
 end
 
 --- Liga/desliga o ESP.
 function VisualFeatures.setESP(enabled)
-	espActive = enabled and true or false
-	if espActive == false then
-		clearTracked()
-		for i = #connections, 1, -1 do
-			connections[i]:Disconnect()
-			table.remove(connections, i)
+	config.esp = enabled == true
+	if not config.esp then
+		for _, record in pairs(drawings) do
+			removeDrawing(record.box)
+			removeDrawing(record.name)
+			removeDrawing(record.health)
 		end
-		Notify.show("ESP disabled", "info")
+		drawings = {}
+		clearTracked()
+		Notify.show("ESP off", "info")
 		return
 	end
 
-	for _, player in ipairs(Players:GetPlayers()) do
-		if player ~= Players.LocalPlayer and player.Character then
-			trackCharacter(player.Character)
-		end
+	if renderConnection == nil then
+		renderConnection = RunService.RenderStepped:Connect(espStep)
 	end
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and not isLocalPlayer(obj) then
-			trackCharacter(obj)
-		end
-	end
-
-	table.insert(connections, Players.PlayerAdded:Connect(function(player)
-		player.CharacterAdded:Connect(function(character)
-			task.wait(0.2)
-			trackCharacter(character)
-		end)
-	end))
-
-	for _, player in ipairs(Players:GetPlayers()) do
-		if player ~= Players.LocalPlayer and player.Character then
-			task.spawn(function()
-				player.CharacterAdded:Connect(function(character)
-					task.wait(0.2)
-					trackCharacter(character)
-				end)
-			end)
-		end
-	end
-
-	Notify.show("ESP enabled", "ok")
+	Notify.show("ESP on", "ok")
 end
 
---- Guarda e restaura os valores de Lighting.
+--- Liga/desliga um elemento do ESP.
+function VisualFeatures.setESPBox(enabled)
+	config.espBox = enabled == true
+end
+
+function VisualFeatures.setESPNames(enabled)
+	config.espNames = enabled == true
+	for _, record in pairs(drawings) do
+		if record.name then
+			record.name.Visible = config.esp and enabled == true
+		end
+	end
+	for _, entry in pairs(tracked) do
+		if entry.billboard then
+			entry.billboard.Enabled = config.esp and enabled == true
+		end
+	end
+end
+
+function VisualFeatures.setESPHealth(enabled)
+	config.espHealth = enabled == true
+	for _, record in pairs(drawings) do
+		if record.health then
+			record.health.Visible = config.esp and enabled == true
+		end
+	end
+end
+
+-- ------------------------------------------------------- fullbright / neblina
+
 local function captureLighting()
 	if originalLighting then
 		return
@@ -177,104 +387,106 @@ local function restoreLighting()
 	originalLighting = nil
 end
 
---- Fullbright: luz maxima, sem sombras, sem neblina.
-function VisualFeatures.setFullbright(enabled)
-	captureLighting()
-	if enabled then
+--- Reaplica os valores: o FSurv reescreve o Lighting a cada ciclo de dia.
+local function lightingStep()
+	if config.fullbright then
 		Lighting.ClockTime = 14
 		Lighting.Brightness = 3
 		Lighting.Ambient = Color3.fromRGB(178, 178, 178)
 		Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
 		Lighting.GlobalShadows = false
-		VisualFeatures.setNoFog(true)
-		VisualFeatures.setBloom(true)
-		Notify.show("Fullbright enabled", "ok")
+	elseif config.brightness ~= nil then
+		Lighting.Brightness = config.brightness
+	end
+
+	if config.noFog then
+		for _, name in ipairs({ "Atmosphere", "FogEffect", "Clouds" }) do
+			local obj = Lighting:FindFirstChild(name)
+			if obj and obj.Parent then
+				if fogOriginal == nil then
+					fogOriginal = {}
+				end
+				if fogOriginal[name] == nil then
+					fogOriginal[name] = obj
+				end
+				obj.Parent = nil
+			end
+		end
+	end
+end
+
+local function ensureLightingLoop()
+	if lightingConnection ~= nil then
+		return
+	end
+	lightingConnection = RunService.Heartbeat:Connect(lightingStep)
+end
+
+--- Fullbright: luz maxima, sem sombras.
+function VisualFeatures.setFullbright(enabled)
+	captureLighting()
+	config.fullbright = enabled == true
+	if config.fullbright then
+		ensureLightingLoop()
+		Notify.show("Fullbright on", "ok")
 	else
 		restoreLighting()
-		VisualFeatures.setNoFog(false)
-		VisualFeatures.setBloom(false)
-		Notify.show("Fullbright disabled", "info")
+		Notify.show("Fullbright off", "info")
 	end
 end
 
---- Remove Atmosphere/Fog/Clouds (guarda os originais).
-local fogOriginal = nil
+--- No Fog: remove Atmosphere/FogEffect/Clouds.
 function VisualFeatures.setNoFog(enabled)
-	if enabled then
-		if not fogOriginal then
-			fogOriginal = {}
-			for _, name in ipairs({ "Atmosphere", "FogEffect", "Clouds" }) do
-				local obj = Lighting:FindFirstChild(name)
-				if obj then
-					fogOriginal[name] = obj
-					obj.Parent = nil
-				end
+	config.noFog = enabled == true
+	if config.noFog then
+		ensureLightingLoop()
+		Notify.show("No Fog on", "ok")
+		return
+	end
+	if fogOriginal then
+		for name, obj in pairs(fogOriginal) do
+			if obj and not obj.Parent then
+				obj.Parent = Lighting
 			end
 		end
-		Notify.show("Fog removed", "ok")
-	else
-		if fogOriginal then
-			for name, obj in pairs(fogOriginal) do
-				if obj and not obj.Parent then
-					obj.Parent = Lighting
-				end
-			end
-			fogOriginal = nil
-		end
+		fogOriginal = nil
 	end
-end
-
-local bloomOriginal = nil
-function VisualFeatures.setBloom(enabled)
-	if enabled then
-		if not bloomOriginal then
-			bloomOriginal = Lighting:FindFirstChildOfClass("BloomEffect")
-		end
-		local bloom = Lighting:FindFirstChild("HxBloom")
-		if not bloom then
-			bloom = Instance.new("BloomEffect")
-			bloom.Name = "HxBloom"
-			bloom.Intensity = 0.6
-			bloom.Size = 24
-			bloom.Threshold = 0.9
-			bloom.Parent = Lighting
-		end
-		Notify.show("Bloom enabled", "ok")
-	else
-		local bloom = Lighting:FindFirstChild("HxBloom")
-		if bloom then
-			bloom:Destroy()
-		end
-	end
-end
-
---- Campo de visao da camara.
-function VisualFeatures.setFOV(value)
-	local camera = workspace.CurrentCamera
-	if camera then
-		camera.FieldOfView = value
-	end
+	Notify.show("No Fog off", "info")
 end
 
 --- Brilho global.
 function VisualFeatures.setBrightness(value)
+	config.brightness = value
 	captureLighting()
-	Lighting.Brightness = value
+	if not config.fullbright then
+		Lighting.Brightness = value
+	end
 end
 
 --- Limpa tudo (unload).
 function VisualFeatures.cleanup()
-	espActive = false
+	config.esp = false
+	config.fullbright = false
+	config.noFog = false
+
+	for _, record in pairs(drawings) do
+		removeDrawing(record.box)
+		removeDrawing(record.name)
+		removeDrawing(record.health)
+	end
+	drawings = {}
 	clearTracked()
-	for i = #connections, 1, -1 do
-		connections[i]:Disconnect()
-		table.remove(connections, i)
+
+	if renderConnection then
+		renderConnection:Disconnect()
+		renderConnection = nil
 	end
+	if lightingConnection then
+		lightingConnection:Disconnect()
+		lightingConnection = nil
+	end
+
 	restoreLighting()
-	local bloom = Lighting:FindFirstChild("HxBloom")
-	if bloom then
-		bloom:Destroy()
-	end
 	if fogOriginal then
 		for name, obj in pairs(fogOriginal) do
 			if obj and not obj.Parent then
@@ -285,13 +497,16 @@ function VisualFeatures.cleanup()
 	end
 end
 
+-- ------------------------------------------------------------------- registo
+
 Features.register({
 	id = "esp",
 	tab = "visuals",
+	section = "Overlay",
 	kind = "toggle",
 	order = 1,
-	label = "ESP Box",
-	description = "Highlight + nametag",
+	label = "ESP",
+	description = "Box, nome e vida dos inimigos",
 	default = false,
 	onChange = function(value)
 		VisualFeatures.setESP(value)
@@ -299,27 +514,53 @@ Features.register({
 })
 
 Features.register({
-	id = "esp_names",
+	id = "esp_box",
 	tab = "visuals",
+	section = "Overlay",
 	kind = "toggle",
 	order = 2,
-	label = "ESP Names",
-	description = "Nome e distancia",
+	label = "ESP Box",
+	description = "Caixa a volta do corpo",
 	default = true,
 	onChange = function(value)
-		for character, entry in pairs(tracked) do
-			if entry.tag then
-				entry.tag.Enabled = value
-			end
-		end
+		VisualFeatures.setESPBox(value)
+	end,
+})
+
+Features.register({
+	id = "esp_names",
+	tab = "visuals",
+	section = "Overlay",
+	kind = "toggle",
+	order = 3,
+	label = "ESP Names",
+	description = "Nome do inimigo",
+	default = true,
+	onChange = function(value)
+		VisualFeatures.setESPNames(value)
+	end,
+})
+
+Features.register({
+	id = "esp_health",
+	tab = "visuals",
+	section = "Overlay",
+	kind = "toggle",
+	order = 4,
+	label = "ESP Health",
+	description = "Barra de vida",
+	default = true,
+	onChange = function(value)
+		VisualFeatures.setESPHealth(value)
 	end,
 })
 
 Features.register({
 	id = "fullbright",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "toggle",
-	order = 3,
+	order = 5,
 	label = "Fullbright",
 	description = "Luz maxima no mapa",
 	default = false,
@@ -331,10 +572,11 @@ Features.register({
 Features.register({
 	id = "no_fog",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "toggle",
-	order = 4,
+	order = 6,
 	label = "No Fog",
-	description = "Remove Atmosphere e Clouds",
+	description = "Remove Atmosphere e neblina",
 	default = false,
 	onChange = function(value)
 		VisualFeatures.setNoFog(value)
@@ -342,23 +584,11 @@ Features.register({
 })
 
 Features.register({
-	id = "bloom",
-	tab = "visuals",
-	kind = "toggle",
-	order = 5,
-	label = "Bloom",
-	description = "Bloom suave nas luzes",
-	default = false,
-	onChange = function(value)
-		VisualFeatures.setBloom(value)
-	end,
-})
-
-Features.register({
 	id = "fov",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "slider",
-	order = 6,
+	order = 7,
 	label = "Field of View",
 	min = 30,
 	max = 120,
@@ -368,15 +598,19 @@ Features.register({
 		return string.format("%d", v)
 	end,
 	onChange = function(value)
-		VisualFeatures.setFOV(value)
+		local cam = camera()
+		if cam then
+			cam.FieldOfView = value
+		end
 	end,
 })
 
 Features.register({
 	id = "brightness",
 	tab = "visuals",
+	section = "Lighting",
 	kind = "slider",
-	order = 7,
+	order = 8,
 	label = "Brightness",
 	min = 0,
 	max = 5,

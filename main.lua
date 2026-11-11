@@ -40,6 +40,7 @@ local MODULE_FILES = {
 	["src/features/registry"] = "src/features/registry.lua",
 	["src/features/visuals"] = "src/features/visuals.lua",
 	["src/features/combat"] = "src/features/combat.lua",
+	["src/features/protect"] = "src/features/protect.lua",
 	["src/features/settings"] = "src/features/settings.lua",
 	["src/features/misc"] = "src/features/misc.lua",
 	["src/init"] = "src/init.lua",

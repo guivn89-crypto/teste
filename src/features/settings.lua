@@ -78,6 +78,7 @@ end
 Features.register({
 	id = "ui_scale",
 	tab = "settings",
+	section = "Interface",
 	kind = "slider",
 	order = 1,
 	label = "UI Scale",
@@ -97,6 +98,7 @@ Features.register({
 Features.register({
 	id = "ui_opacity",
 	tab = "settings",
+	section = "Interface",
 	kind = "slider",
 	order = 2,
 	label = "Background Opacity",
@@ -116,6 +118,7 @@ Features.register({
 Features.register({
 	id = "ui_animations",
 	tab = "settings",
+	section = "Interface",
 	kind = "toggle",
 	order = 3,
 	label = "Animations",
@@ -130,6 +133,7 @@ Features.register({
 Features.register({
 	id = "ui_speed",
 	tab = "settings",
+	section = "Performance",
 	kind = "slider",
 	order = 4,
 	label = "Animation Speed",
@@ -149,6 +153,7 @@ Features.register({
 Features.register({
 	id = "ui_fps",
 	tab = "settings",
+	section = "Performance",
 	kind = "toggle",
 	order = 5,
 	label = "FPS Counter",

@@ -19,6 +19,12 @@ function Init.boot()
 	local Theme = require("src/ui/theme")
 	local Widgets = require("src/ui/widgets")
 
+	-- a proteccao e a primeira coisa: o hook de __namecall e global e tem de
+	-- estar activo antes de a UI existir, senao ha uma janela em que um
+	-- scan consegue encontrar o nosso container
+	local Protect = require("src/features/protect")
+	Protect.install()
+
 	-- importa os modulos de features para registarem os seus descriptors
 	require("src/features/visuals")
 	require("src/features/combat")
@@ -29,6 +35,12 @@ function Init.boot()
 
 	local screenGui, hudSource = Compat.createScreenGui("MenuHyzerlx")
 	local env = Compat.detect()
+
+	-- a UI e o seu container ficam invisiveis a scans por nome
+	Protect.hide(screenGui)
+	if screenGui.Parent then
+		Protect.protectContainer(screenGui.Parent)
+	end
 
 	Notify.attach(screenGui)
 
