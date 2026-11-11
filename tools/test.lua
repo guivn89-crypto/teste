@@ -107,6 +107,20 @@ end
 
 print("== Menu-hyzerlx :: teste headless =")
 
+-- 0) enums: os membros usados tem de existir no motor do Roblox.
+-- O mock so e util se for fiel: um membro a mais (Expo, Circ,
+-- GothamSemibold) deixa o codigo passar nos testes e rebentar no executor.
+print("[0] enums")
+local EnumCheck = require("./enum_check")
+do
+	local enumChecks, enumFailures = EnumCheck.run(sources, env.Enum, check)
+	if #enumFailures > 0 then
+		for _, failure in ipairs(enumFailures) do
+			print("  - " .. tostring(failure))
+		end
+	end
+end
+
 -- 1) modulos
 print("[1] modulos")
 local modulePaths = {
@@ -135,6 +149,40 @@ for _, path in ipairs(modulePaths) do
 	check("require " .. path, ok and module ~= nil, module)
 	if ok then
 		loaded[path] = module
+	end
+end
+
+-- cada modulo tem de carregar isoladamente, como o executor faz: um erro
+-- no topo de um modulo (ex: uma enum lida ao construir uma tabela) so
+-- aparece quando esse modulo e o primeiro a ser carregado.
+print("[1b] modulos isolados")
+do
+	local isolatedCache = {}
+	local function loadIsolated(path)
+		if isolatedCache[path] ~= nil then
+			return isolatedCache[path]
+		end
+		local file = path
+		if not file:match("%.lua$") then
+			file = file .. ".lua"
+		end
+		local chunk = loadstring("return function(require)\n" .. sources[file] .. "\nend", "@" .. file)
+		setfenv(chunk, env)
+		local factory = chunk()
+		local module = factory(loadIsolated)
+		isolatedCache[path] = module
+		return module
+	end
+
+	local isolatedPaths = {}
+	for path in pairs(sources) do
+		isolatedPaths[#isolatedPaths + 1] = (path:gsub("%.lua$", ""))
+	end
+	table.sort(isolatedPaths)
+
+	for _, path in ipairs(isolatedPaths) do
+		local ok, err = pcall(loadIsolated, path)
+		check("carrega isolado: " .. path, ok, err)
 	end
 end
 

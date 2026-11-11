@@ -1,7 +1,7 @@
 {
   "bundle_version": "1.0.0",
   "modules": {
-    "src/util/anim.lua": "dc9f8f2c2c4144ceec23e7a7f220da6999ca60b9bb360355dea9fec46f837270",
+    "src/util/anim.lua": "949434e0576075852a1ab841c534e0a86e2ab14f169cb45f494cda9cfce29bc8",
     "src/util/state.lua": "ed51e6bd22e9c0dccd71154e8c9f5bc080fec2b97bfceaca3033b52b391b167e",
     "src/ui/theme.lua": "0e886c3263840692820c002e78203212f34d534e9149b7d7b275aca4e092a65a",
     "src/ui/compat.lua": "f48f63c5f0547eeb893ff45c444b75556bde0969d4e18ef522e7eafc94c20d51",

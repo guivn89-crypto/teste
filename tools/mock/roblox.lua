@@ -230,17 +230,23 @@ local function enumItem(name, value)
 end
 
 local Enum = {
+	-- Nomes e valores do Roblox real. O mock tem de ser fiel: se tiver
+	-- membros que o motor nao tem, o codigo passa nos testes e rebenta
+	-- no executor.
 	EasingStyle = {
 		Linear = enumItem("Linear", 0),
 		Sine = enumItem("Sine", 1),
-		Quad = enumItem("Quad", 2),
-		Quart = enumItem("Quart", 3),
-		Quint = enumItem("Quint", 4),
-		Expo = enumItem("Expo", 5),
-		Circ = enumItem("Circ", 6),
-		Back = enumItem("Back", 7),
-		Elastic = enumItem("Elastic", 8),
-		Bounce = enumItem("Bounce", 9),
+		Back = enumItem("Back", 2),
+		Quad = enumItem("Quad", 3),
+		Quart = enumItem("Quart", 4),
+		Quint = enumItem("Quint", 5),
+		Bounce = enumItem("Bounce", 6),
+		Elastic = enumItem("Elastic", 7),
+		Exponential = enumItem("Exponential", 8),
+		Circular = enumItem("Circular", 9),
+		Cubic = enumItem("Cubic", 10),
+		Bezier = enumItem("Bezier", 11),
+		Spring = enumItem("Spring", 12),
 	},
 	EasingDirection = {
 		In = enumItem("In", 0),
@@ -279,11 +285,27 @@ local Enum = {
 		MouseMovement = enumItem("MouseMovement", 3),
 		Touch = enumItem("Touch", 4),
 		Keyboard = enumItem("Keyboard", 5),
+		Focus = enumItem("Focus", 6),
+		None = enumItem("None", 7),
+		Gamepad1 = enumItem("Gamepad1", 8),
+		Gamepad2 = enumItem("Gamepad2", 9),
+		Gamepad3 = enumItem("Gamepad3", 10),
+		Gamepad4 = enumItem("Gamepad4", 11),
+		MouseWheel = enumItem("MouseWheel", 12),
+		Pan = enumItem("Pan", 13),
+		Accelerometer = enumItem("Accelerometer", 14),
+		Gyro = enumItem("Gyro", 15),
+		Gesture = enumItem("Gesture", 16),
+		MIDI = enumItem("MIDI", 17),
 	},
 	CoreGuiType = {
 		All = enumItem("All", 0),
 		Chat = enumItem("Chat", 1),
 		PlayerList = enumItem("PlayerList", 2),
+		Backpack = enumItem("Backpack", 3),
+		EmotesMenu = enumItem("EmotesMenu", 4),
+		Shop = enumItem("Shop", 5),
+		PointerIcon = enumItem("PointerIcon", 6),
 	},
 	TextXAlignment = {
 		Left = enumItem("Left", 0),
@@ -298,6 +320,7 @@ local Enum = {
 	TextTruncate = {
 		None = enumItem("None", 0),
 		AtEnd = enumItem("AtEnd", 1),
+		Word = enumItem("Word", 2),
 	},
 	AutomaticSize = {
 		None = enumItem("None", 0),
@@ -362,6 +385,10 @@ local Enum = {
 		Attach = enumItem("Attach", 1),
 		Custom = enumItem("Custom", 2),
 		Scriptable = enumItem("Scriptable", 3),
+	},
+	FontStyle = {
+		Normal = enumItem("Normal", 0),
+		Italic = enumItem("Italic", 1),
 	},
 }
 

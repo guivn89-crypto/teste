@@ -66,8 +66,9 @@ Menu-hyzerlx/
 │   ├── build.sh                  gera dist/menu-hyzerlx.lua
 │   ├── bundle.luau               manifesto dos modulos
 │   ├── mock/roblox.lua           mock da API Roblox para testes headless
-│   ├── test.lua                  teste dos modulos (71 checks)
-│   └── test_bundle.lua           teste do bundle (16 checks)
+│   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
+│   ├── test.lua                  teste dos modulos (144 checks)
+│   └── test_bundle.lua           teste do bundle (28 checks)
 └── dist/
     ├── menu-hyzerlx.lua          bundle pronto a colar
     ├── sources.lua               mapa path -> codigo (usado nos testes)
@@ -102,11 +103,38 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 
 ```bash
 bash tools/build.sh
-luau tools/test.lua          # 71 checks: modulos, boot, abas, features
-luau tools/test_bundle.lua   # 16 checks: o bundle corre como ficheiro unico
+luau tools/test.lua          # 144 checks: enums, modulos, boot, abas, features, bypass
+luau tools/test_bundle.lua   # 28 checks: o bundle corre como ficheiro unico
 ```
 
 O mock simula `Instance`, sinais, `TweenService` (execucao instantanea), `Lighting`, `UserInputService` e `task` com tempo virtual, para que o boot completo corra headless.
+
+### O mock tem de ser fiel ao motor
+
+O mock da API lanca erro ao ler um membro inexistente de uma enum, tal como o Roblox:
+
+```
+X is not a valid member of Enum
+```
+
+E as enums do mock tem os **nomes e valores reais**. Isto importa: se o mock aceitar `Enum.EasingStyle.Expo` (que o Roblox nao tem), o codigo passa nos testes e rebenta no executor. Por isso:
+
+- `tools/enum_check.lua` compara os membros de `Enum` usados em `src/` com um catalogo explicito do Roblox, e verifica tambem que o mock nao tem membros a mais;
+- cada modulo e carregado isoladamente (seccao `[1b]` no `test.lua`), porque um erro no topo de um modulo so aparece quando esse modulo e o primeiro a ser carregado.
+
+Os enums usados e onde:
+
+| Enum | Onde |
+|---|---|
+| `Enum.EasingStyle` | `src/util/anim.lua` |
+| `Enum.EasingDirection` | `src/util/anim.lua` |
+| `Enum.Font` / `Enum.FontWeight` | `src/ui/theme.lua` |
+| `Enum.HighlightDepthMode` | `src/features/visuals.lua`, `src/features/combat.lua` |
+| `Enum.UserInputType` | `src/ui/widgets.lua`, `src/ui/window.lua` |
+| `Enum.ApplyStrokeMode` | `src/ui/widgets.lua`, `src/ui/window.lua`, `src/ui/intro.lua`, `src/ui/notify.lua` |
+| `Enum.TextXAlignment` / `Enum.TextYAlignment` / `Enum.TextTruncate` | `src/ui/widgets.lua`, `src/ui/window.lua`, `src/ui/intro.lua`, `src/ui/notify.lua` |
+| `Enum.SortOrder` / `Enum.VerticalAlignment` / `Enum.HorizontalAlignment` | `src/ui/notify.lua`, `src/ui/window.lua` |
+| `Enum.ZIndexBehavior` | `src/ui/compat.lua` |
 
 ---
 

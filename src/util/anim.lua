@@ -18,7 +18,7 @@ local EASE = {
 	sine = Enum.EasingStyle.Sine,
 	quad = Enum.EasingStyle.Quad,
 	quart = Enum.EasingStyle.Quart,
-	expo = Enum.EasingStyle.Expo,
+	expo = Enum.EasingStyle.Exponential,
 	elastic = Enum.EasingStyle.Elastic,
 }
 
