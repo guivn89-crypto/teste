@@ -1,1 +1,169 @@
-# teste
+# Menu-hyzerlx
+
+Menu de executor para Roblox em Luau. Visual cyberpunk (roxo neon + rosa sobre preto profundo), glassmorphism construido com primitivas nativas do Roblox, intro com loading e abas com transicao animada.
+
+Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de **mobile** (Delta, Arceus, Hydrogen, Solara) sem adaptations.
+
+---
+
+## Como executar
+
+### Mobile (Delta, Arceus, Hydrogen)
+
+1. Abre o executor e cola o conteudo de `dist/menu-hyzerlx.lua`.
+2. Executa. A intro toca e o menu aparece com o botao flutuante no canto inferior direito.
+
+O ficheiro e auto-contido: nao precisa de filesystem, HTTP ou assets externos. Cola e executa.
+
+### PC (Synapse X, Fluxus, Script-Ware, AWP, Codex)
+
+Mesma coisa: cola `dist/menu-hyzerlx.lua` no executor e executa.
+
+Alternativa com os ficheiros soltos: copia `main.lua` e a pasta `src/` para a mesma pasta do executor e executa `main.lua`. O loader resolve os modulos por `readfile`, depois por HTTP (`raw.githubusercontent`), depois por `require` nativo.
+
+### Roblox Studio (testes)
+
+1. Cria um `Script` em `ServerScriptService` (ou `StarterPlayerScripts`).
+2. Cola o conteudo de `dist/menu-hyzerlx.lua`.
+3. Corre em Play.
+
+Em Studio o `gethui()` nao existe, por isso o menu cai automaticamente para `CoreGui` e depois `PlayerGui`.
+
+---
+
+## Estrutura do repositorio
+
+```
+Menu-hyzerlx/
+├── main.lua                      entry point + resolver de modulos
+├── README.md
+├── opencode.json                 config do opencode (agentes)
+├── .gitignore
+├── design/
+│   ├── mockup.html               prancha de conceito (browser)
+│   └── tokens.md                 tokens do design (cor, tipografia, movimento)
+├── src/
+│   ├── init.lua                  bootstrap: ScreenGui, intro, abas
+│   ├── ui/
+│   │   ├── theme.lua             paleta, metricas, tipografia
+│   │   ├── compat.lua            deteccao de executor, hud parent, clipboard
+│   │   ├── icons.lua             icones vetoriais (Frame + UICorner + UIStroke)
+│   │   ├── widgets.lua           toggle, slider, botao, tile, seccao
+│   │   ├── window.lua            janela, sidebar, transicoes, drag, UIScale
+│   │   ├── intro.lua             sequencia de loading
+│   │   ├── notify.lua            toasts
+│   │   └── tabs.lua              construcao do conteudo por aba
+│   ├── features/
+│   │   ├── registry.lua          registo de features por aba
+│   │   ├── visuals.lua           ESP, Fullbright, No Fog, Bloom, FOV
+│   │   ├── combat.lua            Auto Farm, Kill All, Anti-Aim
+│   │   ├── settings.lua          escala, opacidade, animacoes, FPS
+│   │   └── misc.lua              Discord, JobId, Reconnect, Session Info
+│   └── util/
+│       ├── anim.lua              TweenService + easings
+│       └── state.lua             estado dos toggles + listeners
+├── tools/
+│   ├── build.sh                  gera dist/menu-hyzerlx.lua
+│   ├── bundle.luau               manifesto dos modulos
+│   ├── mock/roblox.lua           mock da API Roblox para testes headless
+│   ├── test.lua                  teste dos modulos (71 checks)
+│   └── test_bundle.lua           teste do bundle (16 checks)
+└── dist/
+    ├── menu-hyzerlx.lua          bundle pronto a colar
+    ├── sources.lua               mapa path -> codigo (usado nos testes)
+    └── menu-hyzerlx.lua.map.json sha256 por modulo
+```
+
+---
+
+## Build
+
+```bash
+bash tools/build.sh
+```
+
+Gera:
+
+- `dist/menu-hyzerlx.lua` — ficheiro unico, auto-contido, pronto a colar no executor
+- `dist/sources.lua` — mapa `path -> codigo Luau`
+- `dist/menu-hyzerlx.lua.map.json` — sha256 de cada modulo
+
+O bundle embebe cada modulo como string. O `main.lua` compila cada modulo como fabrica (`return function(require) ... end`) e injeta o resolver local, por isso:
+
+- nao toca em `_G.require`
+- nao precisa de `setfenv` (Roblox puro nao tem)
+- nao depende de rede nem de filesystem
+
+---
+
+## Testes
+
+Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lua`), com um event loop de tempo virtual.
+
+```bash
+bash tools/build.sh
+luau tools/test.lua          # 71 checks: modulos, boot, abas, features
+luau tools/test_bundle.lua   # 16 checks: o bundle corre como ficheiro unico
+```
+
+O mock simula `Instance`, sinais, `TweenService` (execucao instantanea), `Lighting`, `UserInputService` e `task` com tempo virtual, para que o boot completo corra headless.
+
+---
+
+## Abas
+
+| Aba | Conteudo |
+|---|---|
+| **Main** | Auto Farm (toggle), Kill All, Anti-Aim |
+| **Visuals** | ESP Box, ESP Names, Field of View, Fullbright, No Fog, Bloom, Brightness |
+| **Settings** | UI Scale, Background Opacity, Animations, Animation Speed, FPS Counter |
+| **Misc** | Copy Discord, Copy Server ID, Reconnect, Session Info |
+
+---
+
+## Notas de implementacao
+
+### Glassmorphism sem CSS
+
+Roblox nao tem `backdrop-filter`. O vidro e construido com o que existe:
+
+- `Frame` translucido (`BackgroundTransparency`)
+- `UICorner` para o raio
+- `UIStroke` para o bordo
+- `UIGradient` para o sheen no topo e para a aurora animada
+- `CanvasGroup` + `GroupTransparency` para fade do conteudo inteiro
+
+### Icones
+
+`src/ui/icons.lua` desenha os icones com primitivas (`Frame` + `UICorner` + `UIStroke`). Sem SVG, sem PNG, sem `rbxassetid`, sem download. Funciona em qualquer executor.
+
+### Responsividade
+
+`UIScale` dinamico em `src/ui/window.lua`:
+
+- escala base = `viewport.X / 1500`, limitado a `[0.62, 1]`
+- mobile (touch sem mouse) multiplica por `0.78`
+- o `UIScale` do utilizador (Settings) multiplica por cima
+- recalculado quando o viewport muda (rotacao de ecra no mobile)
+
+### Drag
+
+`UserInputService` com `MouseButton1` e `Touch`. O drag comeca na barra superior e move a janela com clamp aos limites do ecra.
+
+### Transicao de abas
+
+A aba actual desliza para a esquerda com fade (`GroupTransparency` -> 1). A nova entra pela direita com `Enum.EasingStyle.Back`. O indicador da sidebar desliza com o mesmo easing.
+
+### Compatibilidade
+
+`src/ui/compat.lua` deteta o executor por `identifyexecutor()` e depois por probes (`syn`, `fluxus`, `delta`, `wrapy`, `krnl`, `codex`, `solara`, `hydrogen`, `arceus`). Cada probe e `pcall`-protegido.
+
+Ordem do container da HUD: `gethui()` -> `CoreGui` -> `PlayerGui` -> `CoreScriptGui`.
+
+Clipboard: `setclipboard()` quando existe, `GuiService:SetClipboard()` como fallback.
+
+---
+
+## Licenca
+
+Uso interno. Nao redistribuir sem autorizacao.
