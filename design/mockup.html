@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Menu-hyzerlx - concept board</title>
+<!--
+  design/mockup.html - prancha de conceito do Menu-hyzerlx.
+  Cada elemento aqui é replicável na engine de UI do Roblox:
+    translucent frame  -> Frame.BackgroundTransparency
+    border-radius      -> UICorner
+    1px border         -> UIStroke
+    gradient fill      -> UIGradient
+    outer glow         -> Frame halo maior + BackgroundTransparency alto
+    toggle             -> TextButton track + Frame knob (TweenService)
+    slider             -> Frame track + Frame fill + Frame thumb
+    typography         -> TextLabel com FontFace Inter (rbxasset://fonts/families/Inter.json)
+  Sem backdrop-filter, sem box-shadow no widget, sem scrollbar de browser.
+  O fundo/halo externo e apenas cenario de apresentacao.
+-->
+<style>
+  :root{
+    --violet:#A855F7;
+    --violet-hi:#C084FC;
+    --violet-deep:#7C3AED;
+    --pink:#EC4899;
+    --pink-hi:#F472B6;
+    --text:#EDEBF5;
+    --dim:#A39FB4;
+    --faint:#6E6883;
+    --line:rgba(237,235,245,.10);
+    --line-hi:rgba(237,235,245,.18);
+    --font:"Inter","Gotham","SF Pro Display","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:#05040A;font-family:var(--font);color:var(--text);overflow:hidden;-webkit-font-smoothing:antialiased}
+
+  .scene{position:relative;width:100vw;height:100vh;display:grid;place-items:center;
+    background:
+      radial-gradient(1200px 800px at 20% 0%, rgba(124,58,237,.22), transparent 60%),
+      radial-gradient(1000px 700px at 88% 96%, rgba(236,72,153,.15), transparent 62%),
+      linear-gradient(180deg,#08070E,#050409);
+  }
+  .scene::before{content:"";position:absolute;inset:0;
+    background-image:linear-gradient(rgba(255,255,255,.02) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.02) 1px,transparent 1px);
+    background-size:56px 56px;
+    -webkit-mask-image:radial-gradient(closest-side at 50% 50%,#000 35%,transparent 100%);}
+
+  /* ===== halo (Frame halo maior, backgroundTransparency alto) ===== */
+  .halo{position:absolute;width:1180px;height:720px;border-radius:40px;background:#A855F7;opacity:.16;filter:blur(70px);z-index:0}
+  .halo2{position:absolute;width:520px;height:420px;border-radius:40px;background:#EC4899;opacity:.12;filter:blur(80px);z-index:0;transform:translate(420px,240px)}
+
+  /* ===== window root (Frame) ===== */
+  .win{
+    position:relative;z-index:2;width:1060px;height:620px;border-radius:16px;overflow:hidden;
+    background:rgba(22,18,31,.78);            /* Frame BackgroundColor3 + BackgroundTransparency 0.22 */
+    border:1px solid var(--line-hi);          /* UIStroke thickness 1 transparency 0.82 */
+    display:flex;
+  }
+  .win-top{position:absolute;top:0;left:0;right:0;height:2px;z-index:5;
+    background:linear-gradient(90deg,transparent,rgba(192,132,252,.9) 22%,rgba(244,114,182,.9) 62%,transparent);}
+
+  /* ===== chrome / title bar (Frame 48px) ===== */
+  .chrome{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 14px;
+    border-bottom:1px solid var(--line);background:rgba(255,255,255,.03);position:absolute;top:0;left:0;right:0;z-index:4}
+  .grip{display:flex;gap:5px}
+  .grip i{width:8px;height:8px;border-radius:4px;background:rgba(237,235,245,.22)}
+  .mark{width:26px;height:26px;border-radius:9px;display:grid;place-items:center;
+    background:linear-gradient(140deg,var(--violet-hi),var(--violet-deep) 55%,var(--pink));
+    border:1px solid rgba(255,255,255,.22)}
+  .mark svg{width:14px;height:14px}
+  .brand b{font-size:12px;font-weight:600;letter-spacing:.2em;text-transform:uppercase}
+  .brand span{font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint);margin-left:6px}
+  .spacer{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:12px;
+    background:rgba(168,85,247,.16);border:1px solid rgba(168,85,247,.38);color:var(--violet-hi);
+    font-size:9.5px;letter-spacing:.16em;text-transform:uppercase}
+  .pill i{width:5px;height:5px;border-radius:3px;background:#34D399}
+  .xbtn{width:26px;height:26px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.03);
+    display:grid;place-items:center;color:var(--faint)}
+  .xbtn svg{width:12px;height:12px}
+
+  /* ===== sidebar (Frame 232px) ===== */
+  .side{width:232px;flex:0 0 232px;margin-top:48px;padding:16px 12px 14px;
+    border-right:1px solid var(--line);background:rgba(10,8,16,.42);display:flex;flex-direction:column;gap:4px}
+  .sect{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:var(--faint);padding:6px 10px 8px}
+  .tab{position:relative;display:flex;align-items:center;gap:11px;height:40px;padding:0 11px;border-radius:10px;
+    border:1px solid transparent;color:var(--dim);font-size:13px}
+  .tab svg{width:16px;height:16px;flex:0 0 16px;opacity:.8}
+  .tab.on{color:#fff;font-weight:500;background:rgba(168,85,247,.14);border-color:rgba(168,85,247,.42)}
+  .tab.on svg{opacity:1;color:var(--violet-hi)}
+  .bar{position:absolute;left:-13px;top:9px;width:3px;height:22px;border-radius:2px;
+    background:linear-gradient(180deg,var(--violet-hi),var(--pink))}
+  .tab .k{margin-left:auto;font-size:9.5px;color:var(--faint);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  .foot{margin-top:auto;border-top:1px solid var(--line);padding:12px 10px 2px;display:flex;align-items:center;gap:9px}
+  .ava{width:28px;height:28px;border-radius:9px;background:linear-gradient(140deg,#3B2F58,#241B37);
+    border:1px solid rgba(168,85,247,.34);display:grid;place-items:center;font-size:10.5px;font-weight:600;color:var(--violet-hi)}
+  .foot b{display:block;font-size:11.5px;font-weight:500}
+  .foot span{display:block;font-size:9.5px;color:var(--faint);letter-spacing:.08em}
+
+  /* ===== content ===== */
+  .main{flex:1;margin-top:48px;padding:18px 26px 22px;display:flex;flex-direction:column;gap:16px}
+  .head{display:flex;align-items:flex-end;gap:14px}
+  .head h1{font-size:21px;font-weight:600;letter-spacing:-.01em}
+  .head p{font-size:11.5px;color:var(--faint);margin-top:4px}
+  .head .r{margin-left:auto;display:flex;gap:8px}
+  .ghost{height:30px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.03);
+    color:var(--dim);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;display:flex;align-items:center;gap:7px}
+  .ghost svg{width:12px;height:12px}
+
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:11px}
+  .tile{border-radius:12px;padding:12px;border:1px solid var(--line);background:rgba(255,255,255,.035);
+    display:flex;align-items:center;gap:10px}
+  .tile .ic{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;
+    background:rgba(168,85,247,.16);border:1px solid rgba(168,85,247,.30);color:var(--violet-hi)}
+  .tile .ic svg{width:15px;height:15px}
+  .tile b{font-size:12px;font-weight:500;display:block}
+  .tile span{font-size:9px;color:var(--faint);letter-spacing:.12em;text-transform:uppercase}
+  .tile.hot{background:linear-gradient(135deg,var(--violet-deep),var(--pink));border-color:rgba(255,255,255,.20)}
+  .tile.hot .ic{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.26);color:#fff}
+  .tile.hot b,.tile.hot span{color:#fff}
+
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1}
+  .card{border-radius:12px;padding:14px 15px;background:rgba(255,255,255,.04);border:1px solid var(--line);
+    display:flex;flex-direction:column}
+  .card h3{font-size:10px;font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin-bottom:10px}
+
+  .row{display:flex;align-items:center;gap:10px;height:34px}
+  .dot{width:6px;height:6px;border-radius:3px;background:var(--violet);flex:0 0 6px}
+  .dot.p{background:var(--pink)}
+  .row .lab{font-size:12.5px}
+  .sw{margin-left:auto;width:40px;height:22px;border-radius:11px;background:rgba(255,255,255,.07);
+    border:1px solid var(--line);position:relative}
+  .sw.on{background:linear-gradient(120deg,var(--violet),var(--pink));border-color:rgba(216,150,255,.55)}
+  .sw .knob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff}
+  .sw.on .knob{left:20px}
+
+  .sl{margin-top:11px}
+  .sl .top{display:flex;font-size:11.5px;color:var(--dim)}
+  .sl .val{margin-left:auto;color:var(--text);font-variant-numeric:tabular-nums}
+  .track{position:relative;height:4px;border-radius:2px;background:rgba(255,255,255,.09);margin-top:9px}
+  .fill{position:absolute;top:0;bottom:0;left:0;border-radius:2px;background:linear-gradient(90deg,var(--violet),var(--pink))}
+  .thumb{position:absolute;top:50%;width:14px;height:14px;border-radius:7px;transform:translate(-50%,-50%);
+    background:#fff;border:2px solid var(--violet-hi)}
+
+  /* ===== mobile scene ===== */
+  body.mobile .scene{background:
+      radial-gradient(700px 500px at 50% 8%, rgba(124,58,237,.26), transparent 62%),
+      radial-gradient(600px 500px at 60% 96%, rgba(236,72,153,.16), transparent 60%),
+      linear-gradient(180deg,#08070E,#050409);}
+  body.mobile .halo{width:420px;height:760px;border-radius:34px;filter:blur(60px)}
+  body.mobile .halo2{display:none}
+  body.mobile .win{width:376px;height:760px;border-radius:14px;transform:scale(.92)}
+  body.mobile .side{width:64px;flex:0 0 64px;padding:14px 8px}
+  body.mobile .side .tab{height:44px;justify-content:center;padding:0}
+  body.mobile .side .tab span,body.mobile .side .k,body.mobile .sect,
+  body.mobile .foot b,body.mobile .foot span{display:none}
+  body.mobile .bar{left:-9px}
+  body.mobile .main{padding:16px 16px 18px;gap:13px}
+  body.mobile .cards{grid-template-columns:1fr}
+  body.mobile .tiles{grid-template-columns:1fr 1fr}
+  body.mobile .head .r{display:none}
+  body.mobile .brand span{display:none}
+</style>
+</head>
+<body>
+<div class="scene">
+  <div class="halo"></div>
+  <div class="halo2"></div>
+
+  <div class="win">
+    <div class="win-top"></div>
+
+    <div class="chrome">
+      <div class="grip"><i></i><i></i><i></i></div>
+      <div class="brand" style="display:flex;align-items:center;gap:9px">
+        <div class="mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+        </div>
+        <b>Hyzerlx</b><span>Executor</span>
+      </div>
+      <div class="spacer"></div>
+      <div class="pill"><i></i>Attached</div>
+      <div class="xbtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="sect">Menu</div>
+      <div class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h7V3H3zM14 21h7v-9h-7zM14 3v6h7V3zM3 21h7v-6H3z"/></svg>
+        <span>Main</span><div class="k">1</div>
+      </div>
+      <div class="tab on">
+        <div class="bar"></div>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>Visuals</span><div class="k">2</div>
+      </div>
+      <div class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 8.9 19a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        <span>Settings</span><div class="k">3</div>
+      </div>
+      <div class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
+        <span>Misc</span><div class="k">4</div>
+      </div>
+
+      <div class="foot">
+        <div class="ava">HX</div>
+        <div><b>Player_7741</b><span>Server 12 &middot; 24ms</span></div>
+      </div>
+    </aside>
+
+    <section class="main">
+      <div class="head">
+        <div>
+          <h1>Visuals</h1>
+          <p>Render, lighting and overlay options</p>
+        </div>
+        <div class="r">
+          <div class="ghost">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"/><path d="M21 3v6h-6"/></svg>
+            Reset
+          </div>
+          <div class="ghost">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            Add
+          </div>
+        </div>
+      </div>
+
+      <div class="tiles">
+        <div class="tile hot">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div>
+          <div><b>Auto Farm</b><span>Running</span></div>
+        </div>
+        <div class="tile">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 22h20L12 2z"/><path d="M12 9v5M12 18h.01"/></svg></div>
+          <div><b>Kill All</b><span>Combat</span></div>
+        </div>
+        <div class="tile">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
+          <div><b>Anti-Aim</b><span>Movement</span></div>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="card">
+          <h3>Overlay</h3>
+          <div class="row"><span class="dot"></span><span class="lab">ESP Box</span><div class="sw on"><div class="knob"></div></div></div>
+          <div class="row"><span class="dot p"></span><span class="lab">ESP Name</span><div class="sw on"><div class="knob"></div></div></div>
+          <div class="row"><span class="dot"></span><span class="lab">Chams</span><div class="sw"><div class="knob"></div></div></div>
+          <div class="row"><span class="dot p"></span><span class="lab">Distance</span><div class="sw on"><div class="knob"></div></div></div>
+
+          <div class="sl">
+            <div class="top"><span>Field of View</span><span class="val">78</span></div>
+            <div class="track"><div class="fill" style="width:62%"></div><div class="thumb" style="left:62%"></div></div>
+          </div>
+          <div class="sl">
+            <div class="top"><span>Opacity</span><span class="val">45%</span></div>
+            <div class="track"><div class="fill" style="width:45%"></div><div class="thumb" style="left:45%"></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Lighting</h3>
+          <div class="row"><span class="dot"></span><span class="lab">Fullbright</span><div class="sw on"><div class="knob"></div></div></div>
+          <div class="row"><span class="dot p"></span><span class="lab">No Shadows</span><div class="sw on"><div class="knob"></div></div></div>
+          <div class="row"><span class="dot"></span><span class="lab">No Fog</span><div class="sw"><div class="knob"></div></div></div>
+          <div class="row"><span class="dot p"></span><span class="lab">Bloom</span><div class="sw on"><div class="knob"></div></div></div>
+
+          <div class="sl">
+            <div class="top"><span>Brightness</span><span class="val">1.40</span></div>
+            <div class="track"><div class="fill" style="width:72%"></div><div class="thumb" style="left:72%"></div></div>
+          </div>
+          <div class="sl">
+            <div class="top"><span>UI Scale</span><span class="val">100%</span></div>
+            <div class="track"><div class="fill" style="width:100%"></div><div class="thumb" style="left:100%"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+  if (new URLSearchParams(location.search).get("scene") === "mobile") document.body.classList.add("mobile");
+</script>
+</body>
+</html>

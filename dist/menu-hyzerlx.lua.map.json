@@ -1,0 +1,21 @@
+{
+  "bundle_version": "1.0.0",
+  "modules": {
+    "src/util/anim.lua": "dc9f8f2c2c4144ceec23e7a7f220da6999ca60b9bb360355dea9fec46f837270",
+    "src/util/state.lua": "ed51e6bd22e9c0dccd71154e8c9f5bc080fec2b97bfceaca3033b52b391b167e",
+    "src/ui/theme.lua": "a90b3b84a10f0540e944e254499b539e9392163a8647bc59435e53b540ed44eb",
+    "src/ui/compat.lua": "a63f300fda63fe5be878fe246bab08302e7d8df55f6113143777a11578c6ea2e",
+    "src/ui/icons.lua": "af381c4f9571cddecc865e656d641a51eb7747a964901f6794cc33690468e1e1",
+    "src/ui/widgets.lua": "c81cfada9c096fca306c3e072bab882104c66695928dafc57c76b8e7aca3d18b",
+    "src/ui/notify.lua": "ffec04dde639576d25a01de915eb2805efe73ccfd385458018c595131efff752",
+    "src/ui/window.lua": "5315950627562042aece748b0784f3601d390ae95d238803ffedde4f8a2f6310",
+    "src/ui/intro.lua": "ef5069fb16a6d02e8b084ebea5381df7a6b06db3aff903abfa7fc95af563aa34",
+    "src/ui/tabs.lua": "aa22c9f0c27be804493fc43cc918717d2c6fc987687518f83fd15119a3f7cbb8",
+    "src/features/registry.lua": "4c54c5b0a9f06d57891c4cb74e9c2363249325288ccff1438b4cca07b19bb6f7",
+    "src/features/visuals.lua": "6ffa3045e44e9f4b481457f38b68d2b9a00ec942a8c846055cd438415e1aa7d2",
+    "src/features/combat.lua": "cae5c91effed902da07147b45c41fba2bf2a104bc12e47d15c2f89fb8909cd24",
+    "src/features/settings.lua": "a0fb24180a3ce19b9edb0b75b0ed402e1af074e1c32c9f0ccf4e014098461889",
+    "src/features/misc.lua": "ae673f5fbe17dfeb421dd7f7a9ffa8b071aa9d0ba613ae83f8ee8a44b59655cd",
+    "src/init.lua": "3a91ea6c95b015927829d8647e32a411c1ca79fe0d52a04bd4198c4d50b81e5a"
+  }
+}

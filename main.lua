@@ -1,0 +1,181 @@
+--[[
+    main.lua
+    Entry point do Menu-hyzerlx.
+
+    Como os executores nao resolvem require("src/ui/theme") (o require nativo
+    so encontra ModuleScripts do jogo), este ficheiro traz o proprio
+    resolver de modulos. Cada modulo e compilado como fabrica:
+
+        return function(require) ... return Modulo end
+
+    e o `require` que recebe e o resolver local, o que evita tocar em
+    _G.require e funciona em qualquer executor.
+
+    Ordem de leitura das fontes:
+      1. EMBEDDED_SOURCES (bundle dist/menu-hyzerlx.lua)
+      2. readfile() no filesystem do executor (Delta, Code, AWP)
+      3. game:HttpGet no raw.githubusercontent (repo publico)
+      4. require nativo (Studio com ModuleScripts)
+
+    Modos de execucao:
+      - Studio / repo clonado: corre este main.lua como Script
+      - Executor com os ficheiros presentes: cola este main.lua
+      - Executor sem ficheiros: cola dist/menu-hyzerlx.lua (bundle)
+]]
+
+-- @@EMBEDDED_SOURCES@@
+local EMBEDDED_SOURCES = nil
+
+local MODULE_FILES = {
+	["src/util/anim"] = "src/util/anim.lua",
+	["src/util/state"] = "src/util/state.lua",
+	["src/ui/theme"] = "src/ui/theme.lua",
+	["src/ui/compat"] = "src/ui/compat.lua",
+	["src/ui/icons"] = "src/ui/icons.lua",
+	["src/ui/widgets"] = "src/ui/widgets.lua",
+	["src/ui/notify"] = "src/ui/notify.lua",
+	["src/ui/window"] = "src/ui/window.lua",
+	["src/ui/intro"] = "src/ui/intro.lua",
+	["src/ui/tabs"] = "src/ui/tabs.lua",
+	["src/features/registry"] = "src/features/registry.lua",
+	["src/features/visuals"] = "src/features/visuals.lua",
+	["src/features/combat"] = "src/features/combat.lua",
+	["src/features/settings"] = "src/features/settings.lua",
+	["src/features/misc"] = "src/features/misc.lua",
+	["src/init"] = "src/init.lua",
+}
+
+local RAW_BASE = "https://raw.githubusercontent.com/pablaogabriel2-arch/Menu-hyzerlx/main/"
+
+local nativeRequire = rawget(_G, "require")
+local cache = {}
+
+local function hasFunction(name)
+	return type(rawget(_G, name)) == "function"
+end
+
+local function fileFor(path)
+	return MODULE_FILES[path] or (path .. ".lua")
+end
+
+-- 1) fontes embebidas (bundle)
+local function fromEmbedded(path)
+	if not EMBEDDED_SOURCES then
+		return nil
+	end
+	return EMBEDDED_SOURCES[fileFor(path)]
+end
+
+-- 2) filesystem do executor
+local function fromFile(path)
+	if not hasFunction("readfile") then
+		return nil
+	end
+	local ok, content = pcall(rawget(_G, "readfile"), fileFor(path))
+	if ok and type(content) == "string" and #content > 0 then
+		return content
+	end
+	return nil
+end
+
+-- 3) http (repo publico)
+local function fromHttp(path)
+	local ok, response = pcall(function()
+		return game:GetService("HttpService"):RequestAsync({
+			Url = RAW_BASE .. fileFor(path),
+			Method = "GET",
+		})
+	end)
+	if ok and response and response.Success and response.Body and #response.Body > 0 then
+		return response.Body
+	end
+	return nil
+end
+
+local function findSource(path)
+	return fromEmbedded(path) or fromFile(path) or fromHttp(path)
+end
+
+--- Ambiente onde o loader corre. Em Roblox puro nao existe getfenv/setfenv
+--- e os chunks herdam o ambiente global (onde vivem Color3, Instance, game).
+--- Onde existem (Luau CLI, alguns executores), os chunks herdam este
+--- ambiente para poder injectar mocks nos testes.
+local function detectHostEnv()
+	local getfenvFn = rawget(_G, "getfenv")
+	local setfenvFn = rawget(_G, "setfenv")
+	if type(getfenvFn) ~= "function" or type(setfenvFn) ~= "function" then
+		return nil
+	end
+	-- getfenv(1) = ambiente de quem chama; getfenv(0) = ambiente global
+	for _, level in ipairs({ 1, 0 }) do
+		local ok, env = pcall(function()
+			return getfenvFn(level)
+		end)
+		if ok and type(env) == "table" then
+			return env
+		end
+	end
+	return nil
+end
+
+local hostEnv = detectHostEnv()
+
+local function compileModule(source, chunkName)
+	local loader = rawget(_G, "loadstring") or rawget(_G, "load")
+	if not loader then
+		return nil
+	end
+	local chunk
+	local ok = pcall(function()
+		chunk = loader("return function(require)\n" .. source .. "\nend", "@" .. chunkName)
+	end)
+	if not ok or not chunk then
+		return nil
+	end
+	if hostEnv and type(rawget(_G, "setfenv")) == "function" then
+		pcall(function()
+			rawget(_G, "setfenv")(chunk, hostEnv)
+		end)
+	end
+	return chunk
+end
+
+--- Resolver de modulos. `path` e logico: "src/ui/theme".
+local function resolve(path)
+	if cache[path] ~= nil then
+		return cache[path]
+	end
+
+	local source = findSource(path)
+	if source then
+		local chunk = compileModule(source, fileFor(path))
+		if chunk then
+			local factory = chunk()
+			if type(factory) == "function" then
+				local ok, module = pcall(factory, resolve)
+				if ok then
+					if module ~= nil then
+						cache[path] = module
+						return module
+					end
+				else
+					error(string.format("[Menu-hyzerlx] erro ao carregar '%s': %s", path, tostring(module)))
+				end
+			end
+		end
+	end
+
+	-- fallback: require nativo (Studio com ModuleScripts convertidos)
+	local ok, module = pcall(nativeRequire, path)
+	if ok and module ~= nil then
+		cache[path] = module
+		return module
+	end
+
+	error(string.format("[Menu-hyzerlx] modulo '%s' nao encontrado", path))
+end
+
+local Init = resolve("src/init")
+local instance = Init.boot()
+
+return instance

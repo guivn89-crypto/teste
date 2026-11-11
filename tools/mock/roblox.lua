@@ -1,0 +1,856 @@
+--[[
+    tools/mock/roblox.lua
+    Mock minimo da API Roblox para correr o Menu-hyzerlx headless.
+
+    Cobre o suficiente para o boot completo do menu correr em Luau CLI:
+    Instance, eventos, TweenService (execucao instantanea), servicos basicos,
+    Color3/UDim2/Vector2/Vector3, Enum e task.
+
+    O mock nao escreve em _G (readonly no Luau CLI). Expõe `Mock.env`, uma
+    tabela de globals, e `Mock.install(env)` que a injeta num ambiente.
+
+    Uso (via tools/test.lua):
+        local Roblox = require("tools/mock/roblox")
+        local env = Roblox.install()
+]]
+
+local Roblox = {}
+
+-- ===================== Color3 =====================
+local Color3 = {}
+Color3.__index = Color3
+
+function Color3.fromRGB(r, g, b)
+	return setmetatable({ r = r / 255, g = g / 255, b = b / 255 }, Color3)
+end
+
+function Color3.new(r, g, b)
+	return Color3.fromRGB(r * 255, g * 255, b * 255)
+end
+
+-- ===================== Vector2 / Vector3 =====================
+local Vector2 = {}
+Vector2.__index = Vector2
+function Vector2.new(x, y)
+	return setmetatable({ X = x or 0, Y = y or 0 }, Vector2)
+end
+Vector2.zero = Vector2.new(0, 0)
+
+local Vector3 = {}
+Vector3.__index = Vector3
+function Vector3.new(x, y, z)
+	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, Vector3)
+end
+Vector3.zero = Vector3.new(0, 0, 0)
+
+function Vector3.magnitude(self)
+	return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z)
+end
+function Vector3.__sub(a, b)
+	return Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z)
+end
+function Vector3.__add(a, b)
+	return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z)
+end
+function Vector3.__mul(a, b)
+	if type(b) == "number" then
+		return Vector3.new(a.X * b, a.Y * b, a.Z * b)
+	end
+	return Vector3.new(a.X * b.X, a.Y * b.Y, a.Z * b.Z)
+end
+function Vector3.__tostring(self)
+	return string.format("%g, %g, %g", self.X, self.Y, self.Z)
+end
+
+-- ===================== UDim / UDim2 =====================
+local UDim = {}
+UDim.__index = UDim
+function UDim.new(scale, offset)
+	return setmetatable({ Scale = scale or 0, Offset = offset or 0 }, UDim)
+end
+
+local UDim2 = {}
+UDim2.__index = UDim2
+function UDim2.new(xScale, xOffset, yScale, yOffset)
+	return setmetatable({
+		X = UDim.new(xScale, xOffset),
+		Y = UDim.new(yScale, yOffset),
+	}, UDim2)
+end
+function UDim2.fromScale(x, y)
+	return UDim2.new(x, 0, y, 0)
+end
+function UDim2.fromOffset(x, y)
+	return UDim2.new(0, x, 0, y)
+end
+
+-- ===================== sequencias =====================
+local ColorSequence = {}
+ColorSequence.__index = ColorSequence
+function ColorSequence.new(a, b)
+	local points
+	if type(a) == "table" and a[1] then
+		points = a
+	else
+		points = {
+			{ time = 0, color = a },
+			{ time = 1, color = b },
+		}
+	end
+	return setmetatable({ Keypoints = points }, ColorSequence)
+end
+
+local NumberSequence = {}
+NumberSequence.__index = NumberSequence
+function NumberSequence.new(a, b)
+	local points
+	if type(a) == "table" and a[1] then
+		points = a
+	else
+		points = {
+			{ time = 0, value = a },
+			{ time = 1, value = b },
+		}
+	end
+	return setmetatable({ Keypoints = points }, NumberSequence)
+end
+
+local ColorSequenceKeypoint = {}
+ColorSequenceKeypoint.__index = ColorSequenceKeypoint
+function ColorSequenceKeypoint.new(time, color)
+	return setmetatable({ Time = time, Value = color }, ColorSequenceKeypoint)
+end
+
+local NumberSequenceKeypoint = {}
+NumberSequenceKeypoint.__index = NumberSequenceKeypoint
+function NumberSequenceKeypoint.new(time, value)
+	return setmetatable({ Time = time, Value = value }, NumberSequenceKeypoint)
+end
+
+-- ===================== Enum =====================
+local function enumItem(name, value)
+	return { Name = name, Value = value }
+end
+
+local Enum = {
+	EasingStyle = {
+		Linear = enumItem("Linear", 0),
+		Sine = enumItem("Sine", 1),
+		Quad = enumItem("Quad", 2),
+		Quart = enumItem("Quart", 3),
+		Quint = enumItem("Quint", 4),
+		Expo = enumItem("Expo", 5),
+		Circ = enumItem("Circ", 6),
+		Back = enumItem("Back", 7),
+		Elastic = enumItem("Elastic", 8),
+		Bounce = enumItem("Bounce", 9),
+	},
+	EasingDirection = {
+		In = enumItem("In", 0),
+		Out = enumItem("Out", 1),
+		InOut = enumItem("InOut", 2),
+	},
+	SortOrder = {
+		LayoutOrder = enumItem("LayoutOrder", 0),
+		Name = enumItem("Name", 1),
+	},
+	VerticalAlignment = {
+		Top = enumItem("Top", 0),
+		Center = enumItem("Center", 1),
+		Bottom = enumItem("Bottom", 2),
+	},
+	HorizontalAlignment = {
+		Left = enumItem("Left", 0),
+		Center = enumItem("Center", 1),
+		Right = enumItem("Right", 2),
+	},
+	ApplyStrokeMode = {
+		Contextual = enumItem("Contextual", 0),
+		Border = enumItem("Border", 1),
+	},
+	HighlightDepthMode = {
+		Occluded = enumItem("Occluded", 0),
+		AlwaysOnTop = enumItem("AlwaysOnTop", 1),
+	},
+	ZIndexBehavior = {
+		Global = enumItem("Global", 0),
+		Sibling = enumItem("Sibling", 1),
+	},
+	UserInputType = {
+		MouseButton1 = enumItem("MouseButton1", 1),
+		MouseButton2 = enumItem("MouseButton2", 2),
+		MouseMovement = enumItem("MouseMovement", 3),
+		Touch = enumItem("Touch", 4),
+		Keyboard = enumItem("Keyboard", 5),
+	},
+	CoreGuiType = {
+		All = enumItem("All", 0),
+		Chat = enumItem("Chat", 1),
+		PlayerList = enumItem("PlayerList", 2),
+	},
+	TextXAlignment = {
+		Left = enumItem("Left", 0),
+		Center = enumItem("Center", 1),
+		Right = enumItem("Right", 2),
+	},
+	TextYAlignment = {
+		Top = enumItem("Top", 0),
+		Center = enumItem("Center", 1),
+		Bottom = enumItem("Bottom", 2),
+	},
+	TextTruncate = {
+		None = enumItem("None", 0),
+		AtEnd = enumItem("AtEnd", 1),
+	},
+	AutomaticSize = {
+		None = enumItem("None", 0),
+		X = enumItem("X", 1),
+		Y = enumItem("Y", 2),
+		XY = enumItem("XY", 3),
+	},
+	ScaleType = {
+		Stretch = enumItem("Stretch", 0),
+		Crop = enumItem("Crop", 1),
+		Fit = enumItem("Fit", 2),
+	},
+	FillDirection = {
+		Horizontal = enumItem("Horizontal", 0),
+		Vertical = enumItem("Vertical", 1),
+	},
+	Font = {
+		Legacy = enumItem("Legacy", 0),
+		Arial = enumItem("Arial", 1),
+		ArialBold = enumItem("ArialBold", 2),
+		SourceSans = enumItem("SourceSans", 3),
+		SourceSansBold = enumItem("SourceSansBold", 4),
+		SourceSansSemibold = enumItem("SourceSansSemibold", 5),
+		SourceSansLight = enumItem("SourceSansLight", 6),
+		SourceSansItalic = enumItem("SourceSansItalic", 7),
+		Bodhi = enumItem("Bodhi", 8),
+		Gotham = enumItem("Gotham", 9),
+		GothamMedium = enumItem("GothamMedium", 10),
+		GothamBold = enumItem("GothamBold", 11),
+		GothamBlack = enumItem("GothamBlack", 12),
+		GothamSemibold = enumItem("GothamSemibold", 13),
+		AmaticSC = enumItem("AmaticSC", 14),
+		Code = enumItem("Code", 15),
+		CodeBold = enumItem("CodeBold", 16),
+	},
+	FontFaceWeight = {
+		Thin = enumItem("Thin", 1),
+		ExtraLight = enumItem("ExtraLight", 2),
+		Light = enumItem("Light", 3),
+		Regular = enumItem("Regular", 4),
+		Medium = enumItem("Medium", 5),
+		SemiBold = enumItem("SemiBold", 6),
+		Bold = enumItem("Bold", 7),
+		ExtraBold = enumItem("ExtraBold", 8),
+		Black = enumItem("Black", 9),
+		Heavy = enumItem("Heavy", 10),
+	},
+}
+
+-- ===================== Font =====================
+local Font = {
+	Gotham = enumItem("Gotham", 1),
+	GothamMedium = enumItem("GothamMedium", 2),
+	GothamSemibold = enumItem("GothamSemibold", 3),
+	GothamBold = enumItem("GothamBold", 4),
+	GothamBlack = enumItem("GothamBlack", 5),
+	Code = enumItem("Code", 6),
+	SourceSans = enumItem("SourceSans", 7),
+}
+
+local FontFaceWeight = {
+	Thin = enumItem("Thin", 1),
+	ExtraLight = enumItem("ExtraLight", 2),
+	Light = enumItem("Light", 3),
+	Regular = enumItem("Regular", 4),
+	Medium = enumItem("Medium", 5),
+	SemiBold = enumItem("SemiBold", 6),
+	Bold = enumItem("Bold", 7),
+	ExtraBold = enumItem("ExtraBold", 8),
+	Black = enumItem("Black", 9),
+	Heavy = enumItem("Heavy", 10),
+}
+
+local FontFace = {}
+FontFace.__index = FontFace
+function FontFace.new(family, weight)
+	return setmetatable({ Family = family, Weight = weight }, FontFace)
+end
+
+-- ===================== Instance =====================
+local Instance = {}
+Instance.__index = Instance
+
+local created = 0
+
+function Instance.new(className, parent)
+	local self = setmetatable({
+		ClassName = className,
+		Name = className,
+		Parent = nil,
+		Children = {},
+		Attributes = {},
+		_listeners = {},
+	}, Instance)
+
+	if className == "TextLabel" or className == "TextButton" then
+		self.Text = ""
+		self.TextSize = 14
+		self.TextColor3 = Color3.fromRGB(255, 255, 255)
+		self.TextXAlignment = enumItem("Left", 0)
+		self.TextYAlignment = enumItem("Center", 0)
+		self.TextTruncate = enumItem("None", 0)
+		self.TextTransparency = 0
+		self.TextStrokeTransparency = 1
+		self.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+		self.Font = Font.Gotham
+		self.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		self.BackgroundTransparency = 1
+		self.BorderSizePixel = 0
+		self.Size = UDim2.fromScale(1, 1)
+		self.Position = UDim2.fromScale(0, 0)
+		self.AnchorPoint = Vector2.new(0, 0)
+		self.ZIndex = 1
+		self.LayoutOrder = 0
+		self.TextWrapped = false
+		self.RichText = false
+		self.AutoButtonColor = true
+	elseif className == "Frame" or className == "CanvasGroup" or className == "ScrollingFrame" then
+		self.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		self.BackgroundTransparency = 0
+		self.BorderSizePixel = 0
+		self.Size = UDim2.fromScale(1, 1)
+		self.Position = UDim2.fromScale(0, 0)
+		self.AnchorPoint = Vector2.new(0, 0)
+		self.ZIndex = 1
+		self.ClipsDescendants = false
+		self.GroupTransparency = 0
+		self.LayoutOrder = 0
+		self.Visible = true
+	elseif className == "ImageLabel" then
+		self.Image = ""
+		self.ImageTransparency = 0
+		self.BackgroundTransparency = 1
+		self.BorderSizePixel = 0
+		self.Size = UDim2.fromScale(1, 1)
+		self.Position = UDim2.fromScale(0, 0)
+		self.ZIndex = 1
+	elseif className == "UICorner" then
+		self.CornerRadius = UDim.new(0, 0)
+	elseif className == "UIStroke" then
+		self.Color = Color3.fromRGB(255, 255, 255)
+		self.Thickness = 1
+		self.Transparency = 0
+		self.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	elseif className == "UIGradient" then
+		self.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 0, 0))
+		self.Transparency = NumberSequence.new(0, 1)
+		self.Rotation = 0
+		self.Offset = Vector2.new(0, 0)
+	elseif className == "UIScale" then
+		self.Scale = 1
+	elseif className == "UIListLayout" then
+		self.SortOrder = Enum.SortOrder.LayoutOrder
+		self.Padding = UDim.new(0, 0)
+		self.VerticalAlignment = Enum.VerticalAlignment.Top
+		self.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	elseif className == "Highlight" then
+		self.FillTransparency = 0.5
+		self.OutlineTransparency = 0
+		self.DepthMode = Enum.HighlightDepthMode.Occluded
+		self.Enabled = true
+	elseif className == "BillboardGui" then
+		self.Size = UDim2.fromOffset(100, 100)
+		self.StudsOffset = Vector3.new(0, 0, 0)
+		self.AlwaysOnTop = false
+		self.Enabled = true
+		self.MaxDistance = 0
+	elseif className == "BloomEffect" then
+		self.Intensity = 0
+		self.Size = 0
+		self.Threshold = 0
+	elseif className == "Humanoid" then
+		self.Health = 100
+		self.MaxHealth = 100
+		self.WalkSpeed = 16
+		self.JumpPower = 50
+	end
+
+	created = created + 1
+	if parent ~= nil then
+		self.Parent = parent
+	end
+	return self
+end
+
+function Instance:Destroy()
+	local parent = rawget(self, "Parent")
+	if parent then
+		self.Parent = nil
+	end
+	for _, child in ipairs(self.Children) do
+		child.Parent = nil
+	end
+	self.Children = {}
+end
+
+function Instance:GetChildren()
+	return self.Children
+end
+
+function Instance:GetDescendants()
+	local out = {}
+	local function walk(node)
+		for _, child in ipairs(node.Children) do
+			table.insert(out, child)
+			walk(child)
+		end
+	end
+	walk(self)
+	return out
+end
+
+function Instance:FindFirstChildOfClass(className)
+	for _, child in ipairs(self.Children) do
+		if child.ClassName == className then
+			return child
+		end
+	end
+	return nil
+end
+
+function Instance:FindFirstChild(name)
+	for _, child in ipairs(self.Children) do
+		if child.Name == name then
+			return child
+		end
+	end
+	return nil
+end
+
+function Instance:GetAttribute(name)
+	return self.Attributes[name]
+end
+
+function Instance:SetAttribute(name, value)
+	self.Attributes[name] = value
+end
+
+function Instance:IsA(className)
+	return self.ClassName == className
+end
+
+function Instance:WaitForChild(name)
+	local child = self:FindFirstChild(name)
+	if child then
+		return child
+	end
+	return nil
+end
+
+-- eventos: em Roblox sao sinais (obj.Connect), nao metodos
+local EVENT_NAMES = {
+	"ChildAdded",
+	"ChildRemoved",
+	"MouseButton1Click",
+	"MouseButton1Down",
+	"MouseButton1Up",
+	"MouseEnter",
+	"MouseLeave",
+	"MouseMoved",
+	"InputBegan",
+	"InputEnded",
+	"InputChanged",
+	"Activated",
+	"FocusLost",
+	"GetFocus",
+	"AncestryChanged",
+}
+
+local eventSet = {}
+for _, name in ipairs(EVENT_NAMES) do
+	eventSet[name] = true
+end
+
+local function makeEventSignal(instance, name)
+	local signal = { _listeners = {} }
+	function signal:Connect(callback)
+		table.insert(self._listeners, callback)
+		return {
+			Connected = true,
+			Disconnect = function() end,
+		}
+	end
+	function signal:Once(callback)
+		return self:Connect(callback)
+	end
+	function signal:fire(...)
+		for _, callback in ipairs(self._listeners) do
+			callback(...)
+		end
+	end
+	signal._instance = instance
+	signal._name = name
+	return signal
+end
+
+-- indexacao: eventos devolvem o sinal do objecto, o resto vem da classe
+local instanceIndex = Instance
+
+local function detachFromParent(self)
+	local parent = rawget(self, "Parent")
+	if parent and type(parent) == "table" and parent.Children then
+		for i, child in ipairs(parent.Children) do
+			if child == self then
+				table.remove(parent.Children, i)
+				break
+			end
+		end
+	end
+end
+
+local function attachToParent(self, parent)
+	if parent and type(parent) == "table" and parent.Children then
+		table.insert(parent.Children, self)
+	end
+end
+
+Instance.__index = function(self, key)
+	if eventSet[key] then
+		local signal = rawget(self, "_signals")
+		if not signal then
+			signal = {}
+			rawset(self, "_signals", signal)
+		end
+		if not signal[key] then
+			signal[key] = makeEventSignal(self, key)
+		end
+		return signal[key]
+	end
+	return instanceIndex[key]
+end
+
+--- Escrever .Parent move o objecto entre listas de filhos (como no Roblox).
+Instance.__newindex = function(self, key, value)
+	if key == "Parent" then
+		local previous = rawget(self, "Parent")
+		if previous ~= value then
+			if previous ~= nil then
+				detachFromParent(self)
+			end
+			rawset(self, "Parent", value)
+			if value ~= nil then
+				attachToParent(self, value)
+			end
+		end
+		return
+	end
+	rawset(self, key, value)
+end
+
+--- Dispara um evento no objecto (usado pelo mock de input).
+function Instance:fire(eventName, ...)
+	local signal = rawget(self, "_signals")
+	if signal and signal[eventName] then
+		signal[eventName]:fire(self, ...)
+	end
+end
+
+-- ===================== TweenService =====================
+local TweenInfo = {}
+TweenInfo.__index = TweenInfo
+function TweenInfo.new(time, easingStyle, easingDirection)
+	return setmetatable({
+		Time = time or 0.2,
+		EasingStyle = easingStyle or Enum.EasingStyle.Sine,
+		EasingDirection = easingDirection or Enum.EasingDirection.Out,
+	}, TweenInfo)
+end
+
+local Tween = {}
+Tween.__index = Tween
+function Tween:Play()
+	for key, value in pairs(self._targets) do
+		pcall(function()
+			self._instance[key] = value
+		end)
+	end
+	return self
+end
+function Tween:Pause()
+	return self
+end
+function Tween:Cancel()
+	return self
+end
+
+-- TweenService e um servico: a mesma tabela devolvida por GetService.
+-- A funcao Create e anexada na seccao de servicos (depois de a tabela existir).
+
+-- ===================== servicos =====================
+local function makeSignal()
+	local signal = { _listeners = {} }
+	function signal:Connect(callback)
+		table.insert(self._listeners, callback)
+		return {
+			Connected = true,
+			Disconnect = function() end,
+		}
+	end
+	function signal:fire(...)
+		for _, callback in ipairs(self._listeners) do
+			callback(...)
+		end
+	end
+	return signal
+end
+
+local function newService(name)
+	-- servicos sao Instances no Roblox: precisam de FindFirstChild, Children, etc.
+	local service = Instance.new(name)
+	service.Name = name
+	return service
+end
+
+local Players = newService("Players")
+local Lighting = newService("Lighting")
+local RunService = newService("RunService")
+local UserInputService = newService("UserInputService")
+local HttpService = newService("HttpService")
+local TeleportService = newService("TeleportService")
+local GuiService = newService("GuiService")
+local StarterGui = newService("StarterGui")
+local TweenService = newService("TweenService")
+local CoreGui = newService("CoreGui")
+
+function TweenService:Create(instance, info, targets)
+	return setmetatable({
+		_instance = instance,
+		_info = info,
+		_targets = targets or {},
+	}, Tween)
+end
+
+local localPlayer = Instance.new("Player")
+localPlayer.Name = "Player_7741"
+Players.LocalPlayer = localPlayer
+
+function Players:GetPlayers()
+	return { localPlayer }
+end
+Players.PlayerAdded = makeSignal()
+Players.PlayerRemoving = makeSignal()
+
+Lighting.ClockTime = 12
+Lighting.Brightness = 1
+Lighting.Ambient = Color3.fromRGB(0, 0, 0)
+Lighting.OutdoorAmbient = Color3.fromRGB(0, 0, 0)
+Lighting.GlobalShadows = true
+
+RunService.RenderStepped = makeSignal()
+RunService.Heartbeat = makeSignal()
+RunService.Stepped = makeSignal()
+
+UserInputService.TouchEnabled = true
+UserInputService.MouseEnabled = false
+UserInputService.InputBegan = makeSignal()
+UserInputService.InputChanged = makeSignal()
+UserInputService.InputEnded = makeSignal()
+UserInputService.JumpRequest = makeSignal()
+
+HttpService.RequestAsync = function()
+	return { Success = false, Body = "", StatusCode = 0 }
+end
+HttpService.SetClipboard = function() end
+GuiService.SetClipboard = function() end
+
+local camera = Instance.new("Camera")
+camera.ViewportSize = Vector2.new(1920, 1080)
+
+local workspaceMock = {
+	CurrentCamera = camera,
+	GetDescendants = function()
+		return {}
+	end,
+	GetChildren = function()
+		return {}
+	end,
+	FindFirstChild = function()
+		return nil
+	end,
+}
+
+local gameMock = {
+	Players = Players,
+	Lighting = Lighting,
+	RunService = RunService,
+	UserInputService = UserInputService,
+	HttpService = HttpService,
+	TeleportService = TeleportService,
+	GuiService = GuiService,
+	StarterGui = StarterGui,
+	TweenService = TweenService,
+	CoreGui = CoreGui,
+	JobId = "0123456789abcdef",
+	PlaceId = 123456789,
+	GetService = function(_, name)
+		local map = {
+			Players = Players,
+			Lighting = Lighting,
+			RunService = RunService,
+			UserInputService = UserInputService,
+			HttpService = HttpService,
+			TeleportService = TeleportService,
+			GuiService = GuiService,
+			StarterGui = StarterGui,
+			TweenService = TweenService,
+			CoreGui = CoreGui,
+		}
+		return map[name]
+	end,
+}
+
+-- ===================== task (com tempo virtual) =====================
+-- O mock simula o event loop do Roblox: task.wait suspende a corrotina,
+-- task.delay agenda callbacks e o teste avanca o tempo com pump().
+local taskMock = {}
+
+local clock = 0
+local queue = {} -- {at, kind, fn, args, co}
+
+local function schedule(at, entry)
+	entry.at = at
+	table.insert(queue, entry)
+end
+
+local function pumpTo(target)
+	local guard = 0
+	while true do
+		guard = guard + 1
+		if guard > 100000 then
+			error("[mock] pump: loop de eventos nao termina")
+		end
+		local bestIndex, bestAt = nil, nil
+		for index, entry in ipairs(queue) do
+			if entry.at <= target and (bestAt == nil or entry.at < bestAt) then
+				bestIndex, bestAt = index, entry.at
+			end
+		end
+		if bestIndex == nil then
+			clock = target
+			return
+		end
+		local entry = table.remove(queue, bestIndex)
+		clock = entry.at
+		if entry.cancelled then
+			continue
+		end
+		if entry.kind == "call" then
+			entry.fn(unpack(entry.args or {}))
+		elseif entry.kind == "resume" then
+			if coroutine.status(entry.co) ~= "suspended" then
+				continue
+			end
+			local ok, yielded = coroutine.resume(entry.co, unpack(entry.args or {}))
+			if not ok then
+				error("[mock] erro em corrotina: " .. tostring(yielded))
+			end
+			if coroutine.status(entry.co) == "suspended" then
+				-- o codigo fez yield com task.wait(d): reagenda
+				local waitFor = tonumber(yielded) or 0
+				schedule(clock + waitFor, {
+					kind = "resume",
+					co = entry.co,
+					args = entry.args or {},
+				})
+			end
+		end
+	end
+end
+
+taskMock.spawn = function(fn, ...)
+	local co = coroutine.create(fn)
+	schedule(clock, { kind = "resume", co = co, args = { ... } })
+	return co
+end
+
+taskMock.defer = function(fn, ...)
+	return taskMock.spawn(fn, ...)
+end
+
+taskMock.delay = function(delay, fn, ...)
+	schedule(clock + (delay or 0), { kind = "call", fn = fn, args = { ... } })
+end
+
+taskMock.wait = function(seconds)
+	return coroutine.yield(seconds or 0)
+end
+
+--- Cancela uma corrotina agendada: marca a entrada como cancelada para que
+--- o scheduler a ignore (como task.cancel real, que termina a corrotina).
+taskMock.cancel = function(co)
+	for _, entry in ipairs(queue) do
+		if entry.co == co then
+			entry.cancelled = true
+		end
+	end
+	if coroutine.status(co) == "suspended" then
+		-- deixa a corrotina terminar no proximo resume; se nunca mais for
+		-- retomada, fica descartada
+		schedule(clock, { kind = "resume", co = co, args = {}, cancelled = true })
+	end
+end
+
+taskMock.pump = function(delta)
+	pumpTo(clock + (delta or 0))
+end
+
+taskMock.clock = function()
+	return clock
+end
+
+-- ===================== instalacao =====================
+--- Cria um ambiente com todos os globals do mock.
+--- @return table env (usar como setfenv target)
+function Roblox.install()
+	local env = setmetatable({}, { __index = getfenv(0) })
+
+	env.Instance = Instance
+	env.Color3 = Color3
+	env.ColorSequence = ColorSequence
+	env.ColorSequenceKeypoint = ColorSequenceKeypoint
+	env.NumberSequence = NumberSequence
+	env.NumberSequenceKeypoint = NumberSequenceKeypoint
+	env.UDim = UDim
+	env.UDim2 = UDim2
+	env.Vector2 = Vector2
+	env.Vector3 = Vector3
+	env.Enum = Enum
+	env.Font = Font
+	env.FontFace = FontFace
+	env.FontFaceWeight = FontFaceWeight
+	env.TweenInfo = TweenInfo
+	env.TweenService = TweenService
+	env.game = gameMock
+	env.workspace = workspaceMock
+	env.task = taskMock
+	env.__mock = {
+		pump = taskMock.pump,
+		clock = taskMock.clock,
+	}
+
+	Roblox.env = env
+	Roblox.game = gameMock
+	Roblox.workspace = workspaceMock
+	Roblox.players = Players
+	return env
+end
+
+function Roblox.createdCount()
+	return created
+end
+
+return Roblox
