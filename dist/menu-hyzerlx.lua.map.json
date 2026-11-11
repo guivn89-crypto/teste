@@ -1,10 +1,11 @@
 {
-  "bundle_version": "1.0.0",
+  "bundle_version": "2.0.0",
+  "obfuscated": true,
   "modules": {
     "src/util/anim.lua": "949434e0576075852a1ab841c534e0a86e2ab14f169cb45f494cda9cfce29bc8",
     "src/util/state.lua": "ed51e6bd22e9c0dccd71154e8c9f5bc080fec2b97bfceaca3033b52b391b167e",
     "src/ui/theme.lua": "0e886c3263840692820c002e78203212f34d534e9149b7d7b275aca4e092a65a",
-    "src/ui/compat.lua": "f48f63c5f0547eeb893ff45c444b75556bde0969d4e18ef522e7eafc94c20d51",
+    "src/ui/compat.lua": "c587b4df3f081272798fe8b944c73550f23d0b2f6cb536e4482087c24be2d242",
     "src/ui/icons.lua": "af381c4f9571cddecc865e656d641a51eb7747a964901f6794cc33690468e1e1",
     "src/ui/widgets.lua": "5f181232a0bffd9e259ba7b1fe2d00277272bcfcb7c2eb0075af43a35e275e28",
     "src/ui/notify.lua": "ffec04dde639576d25a01de915eb2805efe73ccfd385458018c595131efff752",
@@ -12,11 +13,11 @@
     "src/ui/intro.lua": "ef5069fb16a6d02e8b084ebea5381df7a6b06db3aff903abfa7fc95af563aa34",
     "src/ui/tabs.lua": "33a43ed2aa39c103583a1220568bd5ae89faf6fcef81a81f39b8b468811b1def",
     "src/features/registry.lua": "577aa17d6bd1190f69ab3233de1913779b9d9901d677e5c684e706900f488e03",
-    "src/features/visuals.lua": "1219c286aa1007d435b1db7553ba86df70d2a667d24f960eda9098262052e56f",
-    "src/features/combat.lua": "e838a85202ea6575b86748070be55943eca9de0ea4739ba4bdc720999cca11ef",
-    "src/features/protect.lua": "200d284883e469e72ec0dee424c361350ecaa6e770afd459023213ad6e0831ad",
+    "src/features/visuals.lua": "12938f43724afdf0e0d9d9846d13308cdd1b0cb857dea04e90fbd8e5394356cd",
+    "src/features/combat.lua": "5f2496eefb1934692eb1645fb24677007203183b5bbbd5c2cb1eb1a1546800ce",
+    "src/features/protect.lua": "c8a608b6e354543bfdc9463f16871837296bbb1b37b0294e1e5d59a3acbb5050",
     "src/features/settings.lua": "50604f4825ae58df3c538a327cf8cd1f1be89a347c483deed3022a3907a4573e",
     "src/features/misc.lua": "16f91a3ea6dd8f0757d941ed742a6ab6797087b13cee6507df0058584de75d9b",
-    "src/init.lua": "44a9c27a32555af232cf3918bf6bf726e969d0333f2fdd14dba06071e99edfdd"
+    "src/init.lua": "6fd271fb66f21b7fe5107d0f8298709b082b409c56f4d2ce8e8c7d061ca1d642"
   }
 }

@@ -54,25 +54,47 @@ local function isEnemy(player)
 end
 
 --- Estados dos inimigos para desenho.
+---
+--- Performance: o buffer e reutilizado entre frames (sem alocar por
+--- frame) e o estado de cada character e cacheado, para nao repetir
+--- FindFirstChild a cada frame.
+local enemyBuffer = {}
+local enemyCount = 0
+local stateCache = {} -- character -> { humanoid, head, root }
+
 local function enemyStates()
-	local list = {}
+	enemyCount = 0
 	for _, player in ipairs(Players:GetPlayers()) do
 		if isEnemy(player) and player.Character then
-			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
-			local head = player.Character:FindFirstChild("Head")
-			local root = player.Character:FindFirstChild("HumanoidRootPart")
-			if humanoid and head and root and humanoid.Health > 0 then
-				list[#list + 1] = {
-					player = player,
-					character = player.Character,
-					humanoid = humanoid,
-					head = head,
-					root = root,
+			local character = player.Character
+			local cached = stateCache[character]
+			if cached == nil then
+				cached = {
+					humanoid = character:FindFirstChildOfClass("Humanoid"),
+					head = character:FindFirstChild("Head"),
+					root = character:FindFirstChild("HumanoidRootPart"),
 				}
+				stateCache[character] = cached
+			end
+			local humanoid = cached.humanoid
+			local head = cached.head
+			local root = cached.root
+			if humanoid and head and root and humanoid.Health > 0 then
+				enemyCount = enemyCount + 1
+				local entry = enemyBuffer[enemyCount]
+				if entry == nil then
+					entry = { player = nil, character = nil, humanoid = nil, head = nil, root = nil }
+					enemyBuffer[enemyCount] = entry
+				end
+				entry.player = player
+				entry.character = character
+				entry.humanoid = humanoid
+				entry.head = head
+				entry.root = root
 			end
 		end
 	end
-	return list
+	return enemyBuffer, enemyCount
 end
 
 -- ------------------------------------------------------------ ESP (Drawing)
@@ -135,22 +157,41 @@ local function drawingsFor(player)
 		health.ZIndex = 2
 	end
 
-	record = { box = box, name = name, health = health }
+	-- os campos last* sao o cache de valores ja escritos na Drawing
+	record = {
+		box = box,
+		name = name,
+		health = health,
+		lastWidth = nil,
+		lastHeight = nil,
+		lastLeft = nil,
+		lastTopY = nil,
+		lastNameY = nil,
+		lastName = nil,
+		lastPercent = nil,
+	}
 	drawings[player] = record
 	return record
 end
 
 --- Limpa os drawings de jogadores que ja nao estao no servidor.
+--- So corre de tempos em tempos: um scan por frame e desperdicio (e o
+--- GetPlayers() aloca uma tabela nova de cada vez).
+local pruneCounter = 0
+
 local function pruneDrawings()
+	pruneCounter = pruneCounter + 1
+	if pruneCounter < 60 then
+		return
+	end
+	pruneCounter = 0
+
+	local present = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		present[player] = true
+	end
 	for player, record in pairs(drawings) do
-		local present = false
-		for _, other in ipairs(Players:GetPlayers()) do
-			if other == player then
-				present = true
-				break
-			end
-		end
-		if not present then
+		if not present[player] then
 			removeDrawing(record.box)
 			removeDrawing(record.name)
 			removeDrawing(record.health)
@@ -185,15 +226,30 @@ local function drawPlayer(state)
 	local left = headPoint.X - width / 2
 
 	if record.box then
-		record.box.Size = Vector2.new(width, height)
-		record.box.Position = Vector2.new(left, topY)
+		-- so escrevemos quando o valor muda: a Drawing API nao precisa de
+		-- reassignar as mesmas coordenadas a cada frame
+		if record.lastWidth ~= width or record.lastHeight ~= height then
+			record.box.Size = Vector2.new(width, height)
+			record.lastWidth = width
+			record.lastHeight = height
+		end
+		if record.lastLeft ~= left or record.lastTopY ~= topY then
+			record.box.Position = Vector2.new(left, topY)
+			record.lastLeft = left
+			record.lastTopY = topY
+		end
 		record.box.Visible = config.espBox
 	end
 
 	if record.name then
-		record.name.Text = state.player.Name
-		record.name.Size = Vector2.new(120, 16)
-		record.name.Position = Vector2.new(headPoint.X, topY - 14)
+		if record.lastName ~= state.player.Name then
+			record.name.Text = state.player.Name
+			record.lastName = state.player.Name
+		end
+		if record.lastNameY ~= topY then
+			record.name.Position = Vector2.new(headPoint.X, topY - 14)
+			record.lastNameY = topY
+		end
 		record.name.Visible = config.espNames
 	end
 
@@ -202,13 +258,19 @@ local function drawPlayer(state)
 			and math.clamp(state.humanoid.Health / state.humanoid.MaxHealth, 0, 1)
 			or 0
 		local barHeight = height * ratio
-		record.health.Size = Vector2.new(4, barHeight)
+		-- a cor so muda quando a percentagem muda: evita alocar um
+		-- Color3 por frame e por jogador
+		local percent = math.floor(ratio * 100)
+		if record.lastPercent ~= percent then
+			record.lastPercent = percent
+			record.health.Color = Color3.fromRGB(
+				math.floor(255 * (1 - ratio)),
+				math.floor(90 + 165 * ratio),
+				math.floor(60)
+			)
+			record.health.Size = Vector2.new(4, barHeight)
+		end
 		record.health.Position = Vector2.new(left - 7, bottomY - barHeight)
-		record.health.Color = Color3.fromRGB(
-			math.floor(255 * (1 - ratio)),
-			math.floor(90 + 165 * ratio),
-			math.floor(60)
-		)
 		record.health.Visible = config.espHealth
 	end
 end
@@ -265,7 +327,12 @@ local function trackCharacter(character)
 
 	Protect.hide(highlight)
 	Protect.hide(tag)
-	tracked[character] = { highlight = highlight, billboard = tag, health = healthLabel }
+	tracked[character] = {
+		highlight = highlight,
+		billboard = tag,
+		health = healthLabel,
+		lastPercent = nil,
+	}
 end
 
 local function clearTracked()
@@ -287,26 +354,35 @@ local function espStep()
 	end
 	pruneDrawings()
 
+	local list, count = enemyStates()
+
 	if hasDrawing then
-		for _, state in ipairs(enemyStates()) do
-			drawPlayer(state)
+		for index = 1, count do
+			drawPlayer(list[index])
 		end
 		return
 	end
 
-	for _, state in ipairs(enemyStates()) do
+	for index = 1, count do
+		local state = list[index]
 		trackCharacter(state.character)
 		local entry = tracked[state.character]
 		if entry and entry.health then
 			local ratio = state.humanoid.MaxHealth > 0
 				and math.clamp(state.humanoid.Health / state.humanoid.MaxHealth, 0, 1)
 				or 0
-			entry.health.Text = string.format("%d%%", math.floor(ratio * 100))
-			entry.health.TextColor3 = Color3.fromRGB(
-				math.floor(255 * (1 - ratio)),
-				math.floor(90 + 165 * ratio),
-				math.floor(60)
-			)
+			-- o texto so muda quando a percentagem muda (evita formatar
+			-- uma string e alocar um Color3 por frame)
+			local percent = math.floor(ratio * 100)
+			if entry.lastPercent ~= percent then
+				entry.lastPercent = percent
+				entry.health.Text = string.format("%d%%", percent)
+				entry.health.TextColor3 = Color3.fromRGB(
+					math.floor(255 * (1 - ratio)),
+					math.floor(90 + 165 * ratio),
+					math.floor(60)
+				)
+			end
 		end
 	end
 end

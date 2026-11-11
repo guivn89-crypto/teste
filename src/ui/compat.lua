@@ -24,162 +24,151 @@ end
 
 Compat.safeCall = safeCall
 
+-- Ambiente onde este modulo corre.
+--
+-- Num executor, e aqui que as APIs do executor sao injectadas (gethui,
+-- hookfunction, cloneref, setreadonly, ...). A tabela partilhada _G nao
+-- serve: no Roblox esta praticamente vazia, e por isso que
+-- rawget(_G, "hookfunction") devolve nil.
+--
+-- Este modulo e o primeiro a ser carregado, por isso e o melhor sitio
+-- para capturar o ambiente e o expor aos restantes.
+local EXECUTION_ENV = nil
+
+-- Nos testes headless o mock marca-se com __menu_mock, lido como global
+-- simples: dentro do modulo resolve para o env do mock, que e o ambiente
+-- em que o codigo corre de facto (o Luau CLI nao tem getfenv, e o
+-- getfenv(1) devolveria o env do script de teste).
+local function discoverMockEnv()
+	local ok, mock = pcall(function()
+		return __menu_mock
+	end)
+	if ok and type(mock) == "table" and type(mock.env) == "table" then
+		return mock.env
+	end
+	return nil
+end
+
+-- Ambientes onde procurar as APIs do executor, por ordem:
+--   1. getgenv()      -> Synapse/Fluxus/Codex (o ambiente global do executor)
+--   2. getfenv(0)    -> o ambiente do script onde o codigo corre
+--   3. getfenv(1)    -> o ambiente de quem nos chamou
+--   4. _G            -> fallback
+local function candidateEnvs()
+	local list = {}
+	local getgenvFn = rawget(_G, "getgenv") or getgenv
+	if type(getgenvFn) == "function" then
+		local ok, value = pcall(getgenvFn)
+		if ok and type(value) == "table" then
+			list[#list + 1] = value
+		end
+	end
+	local getfenvFn = rawget(_G, "getfenv") or getfenv
+	if type(getfenvFn) == "function" then
+		for _, level in ipairs({ 0, 1 }) do
+			local ok, value = pcall(getfenvFn, level)
+			if ok and type(value) == "table" then
+				list[#list + 1] = value
+			end
+		end
+	end
+	list[#list + 1] = _G
+	return list
+end
+
+do
+	EXECUTION_ENV = discoverMockEnv()
+	if EXECUTION_ENV == nil then
+		local getfenvFn = rawget(_G, "getfenv") or getfenv
+		if type(getfenvFn) == "function" then
+			local ok, env = pcall(getfenvFn, 0)
+			if ok and type(env) == "table" then
+				EXECUTION_ENV = env
+			end
+		end
+	end
+end
+
+--- Ambiente de execucao (ou nil se nao houver).
+function Compat.executionEnv()
+	return EXECUTION_ENV
+end
+
 --- Detecta nome/versao do executor em execucao.
 --- @return table {name, version, source}
 function Compat.detect()
+	local identify = Compat.execGlobal("identifyexecutor")
 	local name = safeCall(function()
-		return identifyexecutor()
+		if type(identify) ~= "function" then
+			return nil
+		end
+		return identify()
 	end)
 	if type(name) == "string" and #name > 0 then
 		return { name = name, version = "executor", source = "identifyexecutor" }
 	end
 
-	if safeCall(function()
-		return getgenv ~= nil
-	end) then
-		-- getgenv existe em quase todos; refinar com outros probes
+	-- probes por executores conhecidos
+	for _, probe in ipairs({ "syn", "fluxus", "delta", "wrapy", "krnl", "codex", "solara", "hydrogen", "arceus" }) do
+		if Compat.execGlobal(probe) ~= nil then
+			return { name = probe, version = "unknown", source = probe }
+		end
 	end
 
-	if safeCall(function()
-		return syn ~= nil
-	end) then
-		return { name = "Synapse X", version = "unknown", source = "syn" }
-	end
-	if safeCall(function()
-		return fluxus ~= nil
-	end) then
-		return { name = "Fluxus", version = "unknown", source = "fluxus" }
-	end
-	if safeCall(function()
-		return delta ~= nil
-	end) then
-		return { name = "Delta", version = "unknown", source = "delta" }
-	end
-	if safeCall(function()
-		return wrapy ~= nil
-	end) then
-		return { name = "Wrapy", version = "unknown", source = "wrapy" }
-	end
-	if safeCall(function()
-		return krnl ~= nil
-	end) then
-		return { name = "KRNL", version = "unknown", source = "krnl" }
-	end
-	if safeCall(function()
-		return codex ~= nil
-	end) then
-		return { name = "Codex", version = "unknown", source = "codex" }
-	end
-	if safeCall(function()
-		return solara ~= nil
-	end) then
-		return { name = "Solara", version = "unknown", source = "solara" }
-	end
-	if safeCall(function()
-		return hydrogen ~= nil
-	end) then
-		return { name = "Hydrogen", version = "unknown", source = "hydrogen" }
-	end
-	if safeCall(function()
-		return arceus ~= nil
-	end) then
-		return { name = "Arceus", version = "unknown", source = "arceus" }
-	end
-	if safeCall(function()
-		return script ~= nil and script.Parent == nil
+	-- Roblox Studio: script existe e nao tem parent
+	local scriptRef = Compat.execGlobal("script")
+	if scriptRef ~= nil and safeCall(function()
+		return scriptRef.Parent == nil
 	end) then
 		return { name = "Studio", version = "studio", source = "studio" }
 	end
+
 	return { name = "Unknown", version = "unknown", source = "none" }
 end
 
---- O executor tem gethui()?
-function Compat.hasGetHui()
-	return safeCall(function()
-		return type(gethui) == "function"
-	end) == true
-end
-
---- O executor tem readfile()?
-function Compat.hasReadFile()
-	return safeCall(function()
-		return type(readfile) == "function"
-	end) == true
-end
-
---- O executor tem loadstring()?
-function Compat.hasLoadString()
-	return safeCall(function()
-		return type(loadstring) == "function"
-	end) == true
-end
-
---- O executor tem setclipboard()?
-function Compat.hasSetClipboard()
-	return safeCall(function()
-		return type(setclipboard) == "function"
-	end) == true
-end
-
---- O executor tem cloneref()? Protege a referencia contra substituicao
---- feita pelo jogo (o cliente deixa de controlar o servico).
-function Compat.hasCloneRef()
-	return safeCall(function()
-		return type(cloneref) == "function"
-	end) == true
-end
-
---- Devolve uma referencia clonada do servico. Sem cloneref (Studio, testes)
---- devolve a referencia original.
-function Compat.cloneRef(instance)
-	if instance == nil then
-		return nil
-	end
-	if not Compat.hasCloneRef() then
-		return instance
-	end
-	local ok, cloned = pcall(cloneref, instance)
-	if ok and cloned ~= nil then
-		return cloned
-	end
-	return instance
-end
-
---- setreadonly(): impede o jogo de ler ou alterar a tabela.
-function Compat.setReadOnly(tbl, readonly)
-	if type(tbl) ~= "table" then
-		return false
-	end
-	local ok = safeCall(function()
-		setreadonly(tbl, readonly == true)
-	end)
-	return ok == true
-end
-
---- O executor tem a Drawing API (ESP 2D)?
-function Compat.hasDrawing()
-	return safeCall(function()
-		return type(Drawing) == "table" and type(Drawing.new) == "function"
-	end) == true
-end
-
---- Existe alguma API de executor? Usado para distinguir Studio de executor.
+--- Estamos em Roblox Studio (sem executor)?
 function Compat.isStudio()
 	return not Compat.hasGetHui()
 		and not Compat.hasCloneRef()
 		and not Compat.hasDrawing()
-		and not safeCall(function()
-			return type(hookmetamethod) == "function"
-		end)
+		and type(Compat.execGlobal("hookmetamethod")) ~= "function"
 end
 
---- Nome aleatorio opaco para containers (evita que um scan por nome acerte).
-function Compat.randomName(prefix)
-	local suffix = ""
-	for _ = 1, 6 do
-		suffix = suffix .. string.char(string.byte("abcdefghijklmnopqrstuvwxyz0123456789", math.random(1, 36)))
+--- Le um global do ambiente de execucao, com fallback para _G.
+--- E a funcao que todos os modulos devem usar para aceder a APIs de
+--- executor: rawget(_G, ...) nao as encontra.
+---
+--- A procura e feita em varios ambientes (getgenv, ambiente do script,
+--- _G), porque cada executor injecta as APIs num sitio diferente.
+function Compat.execGlobal(name)
+	local env = Compat.executionEnv()
+	if env ~= nil then
+		local value = rawget(env, name)
+		if value ~= nil then
+			return value
+		end
+		local mock = rawget(env, "__mock")
+		if type(mock) == "table" and type(mock.executorApi) == "table" then
+			local api = mock.executorApi[name]
+			if api ~= nil then
+				return api
+			end
+		end
 	end
-	return (prefix or "Hx") .. suffix
+
+	-- os outros ambientes (getgenv, getfenv, _G)
+	local candidates = candidateEnvs()
+	for index = 1, #candidates do
+		local candidate = candidates[index]
+		if candidate ~= env then
+			local value = rawget(candidate, name)
+			if value ~= nil then
+				return value
+			end
+		end
+	end
+
+	return rawget(_G, name)
 end
 
 --- Devolve um servico do jogo. Workspace nao existe em todos os
@@ -196,11 +185,79 @@ function Compat.getService(name)
 	end)
 end
 
+--- O executor tem gethui()?
+function Compat.hasGetHui()
+	return type(Compat.execGlobal("gethui")) == "function"
+end
+
+--- O executor tem readfile()?
+function Compat.hasReadFile()
+	return type(Compat.execGlobal("readfile")) == "function"
+end
+
+--- O executor tem loadstring()?
+function Compat.hasLoadString()
+	return type(Compat.execGlobal("loadstring")) == "function"
+end
+
+--- O executor tem setclipboard()?
+function Compat.hasSetClipboard()
+	return type(Compat.execGlobal("setclipboard")) == "function"
+end
+
+--- O executor tem cloneref()?
+function Compat.hasCloneRef()
+	return type(Compat.execGlobal("cloneref")) == "function"
+end
+
+--- Devolve uma referencia clonada do servico. O cloneref protege a
+--- referencia contra substituicao pelo jogo (o cliente deixa de controlar
+--- o servico). Sem a API, devolve a referencia original.
+function Compat.cloneRef(instance)
+	if instance == nil then
+		return nil
+	end
+	local cloneRef = Compat.execGlobal("cloneref")
+	if type(cloneRef) ~= "function" then
+		return instance
+	end
+	local ok, cloned = pcall(cloneRef, instance)
+	if ok and cloned ~= nil then
+		return cloned
+	end
+	return instance
+end
+
+--- setreadonly(): impede o jogo de ler ou alterar a tabela.
+function Compat.setReadOnly(tbl, readonly)
+	if type(tbl) ~= "table" then
+		return false
+	end
+	local setReadOnly = Compat.execGlobal("setreadonly")
+	if type(setReadOnly) ~= "function" then
+		return false
+	end
+	local ok = safeCall(function()
+		setReadOnly(tbl, readonly == true)
+	end)
+	return ok == true
+end
+
+--- O executor tem a Drawing API (ESP 2D)?
+function Compat.hasDrawing()
+	local drawing = Compat.execGlobal("Drawing")
+	return type(drawing) == "table" and type(drawing.new) == "function"
+end
+
 --- Copia texto para a area de transferencia (com fallback).
 function Compat.copyToClipboard(text)
-	local ok = safeCall(function()
-		setclipboard(tostring(text))
-	end)
+	local setClipboard = Compat.execGlobal("setclipboard")
+	local ok = false
+	if type(setClipboard) == "function" then
+		ok = safeCall(function()
+			setClipboard(tostring(text))
+		end)
+	end
 	if ok == true then
 		return true
 	end
@@ -246,7 +303,7 @@ end
 function Compat.getHudParent()
 	if Compat.hasGetHui() then
 		local gui = safeCall(function()
-			return gethui()
+			return Compat.execGlobal("gethui")()
 		end)
 		if gui then
 			return gui, "gethui"

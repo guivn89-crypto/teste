@@ -10,21 +10,27 @@ Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de 
 
 ### Mobile (Delta, Arceus, Hydrogen)
 
-1. Abre o executor e cola o conteudo de `dist/menu-hyzerlx.lua`.
+1. Abre o executor e cola o conteudo do link abaixo.
 2. Executa. A intro toca e o menu aparece com o botao flutuante no canto inferior direito.
 
 O ficheiro e auto-contido: nao precisa de filesystem, HTTP ou assets externos. Cola e executa.
 
+### Link directo (o bundle ofuscado)
+
+```
+https://raw.githubusercontent.com/guivn56/teste/main/dist/menu-hyzerlx.lua
+```
+
 ### PC (Synapse X, Fluxus, Script-Ware, AWP, Codex)
 
-Mesma coisa: cola `dist/menu-hyzerlx.lua` no executor e executa.
+Mesma coisa: cola o conteudo do link no executor e executa.
 
 Alternativa com os ficheiros soltos: copia `main.lua` e a pasta `src/` para a mesma pasta do executor e executa `main.lua`. O loader resolve os modulos por `readfile`, depois por HTTP (`raw.githubusercontent`), depois por `require` nativo.
 
 ### Roblox Studio (testes)
 
 1. Cria um `Script` em `ServerScriptService` (ou `StarterPlayerScripts`).
-2. Cola o conteudo de `dist/menu-hyzerlx.lua`.
+2. Cola o conteudo do bundle.
 3. Corre em Play.
 
 Em Studio o `gethui()` nao existe, por isso o menu cai automaticamente para `CoreGui` e depois `PlayerGui`.
@@ -46,7 +52,7 @@ Menu-hyzerlx/
 │   ├── init.lua                  bootstrap: ScreenGui, intro, abas
 │   ├── ui/
 │   │   ├── theme.lua             paleta, metricas, tipografia
-│   │   ├── compat.lua            deteccao de executor, hud parent, clipboard
+│   │   ├── compat.lua            ambiente de execucao, hud parent, clipboard
 │   │   ├── icons.lua             icones vetoriais (Frame + UICorner + UIStroke)
 │   │   ├── widgets.lua           toggle, slider, botao, tile, seccao
 │   │   ├── window.lua            janela, sidebar, transicoes, drag, UIScale
@@ -54,9 +60,10 @@ Menu-hyzerlx/
 │   │   ├── notify.lua            toasts
 │   │   └── tabs.lua              construcao do conteudo por aba
 │   ├── features/
-│   │   ├── registry.lua          registo de features por aba
-│   │   ├── visuals.lua           ESP, Fullbright, No Fog, Bloom, FOV
-│   │   ├── combat.lua            Auto Farm, Kill All, Anti-Aim
+│   │   ├── registry.lua          registo de features por aba/seccao
+│   │   ├── visuals.lua           ESP (Drawing), Fullbright, No Fog, FOV
+│   │   ├── combat.lua            silent aim, aimbot, hitbox expander
+│   │   ├── protect.lua           hook __namecall, bloqueio de scans, anti-kick
 │   │   ├── settings.lua          escala, opacidade, animacoes, FPS
 │   │   └── misc.lua              Discord, JobId, Reconnect, Session Info
 │   └── util/
@@ -64,13 +71,14 @@ Menu-hyzerlx/
 │       └── state.lua             estado dos toggles + listeners
 ├── tools/
 │   ├── build.sh                  gera dist/menu-hyzerlx.lua
-│   ├── bundle.luau               manifesto dos modulos
+│   ├── obfuscate.py              ofuscador (LZ77 + cifra + base64)
+│   ├── modules.txt               manifesto dos 17 modulos
 │   ├── mock/roblox.lua           mock da API Roblox para testes headless
 │   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
-│   ├── test.lua                  teste dos modulos (144 checks)
-│   └── test_bundle.lua           teste do bundle (28 checks)
+│   ├── test.lua                  teste dos modulos (154 checks)
+│   └── test_bundle.lua           teste do bundle (30 checks)
 └── dist/
-    ├── menu-hyzerlx.lua          bundle pronto a colar
+    ├── menu-hyzerlx.lua          bundle ofuscado, pronto a colar
     ├── sources.lua               mapa path -> codigo (usado nos testes)
     └── menu-hyzerlx.lua.map.json sha256 por modulo
 ```
@@ -85,15 +93,26 @@ bash tools/build.sh
 
 Gera:
 
-- `dist/menu-hyzerlx.lua` — ficheiro unico, auto-contido, pronto a colar no executor
-- `dist/sources.lua` — mapa `path -> codigo Luau`
+- `dist/menu-hyzerlx.lua` — ficheiro unico, auto-contido, ofuscado, pronto a colar no executor
+- `dist/sources.lua` — mapa `path -> codigo Luau` (usado nos testes)
 - `dist/menu-hyzerlx.lua.map.json` — sha256 de cada modulo
 
-O bundle embebe cada modulo como string. O `main.lua` compila cada modulo como fabrica (`return function(require) ... end`) e injeta o resolver local, por isso:
+`tools/modules.txt` e a fonte unica de verdade da lista de modulos: e consumed tanto pelo `build.sh` como pelo `obfuscate.py`.
 
-- nao toca em `_G.require`
-- nao precisa de `setfenv` (Roblox puro nao tem)
-- nao depende de rede nem de filesystem
+### Ofuscacao
+
+O bundle publicado **nao** contem o codigo em texto claro. `tools/obfuscate.py` faz:
+
+1. **minificacao** — remove comentarios e colapsa espacos
+2. **compressao LZ77** — o payload vira sequencias de (literal | referencia)
+3. **cifra** — complemento byte-a-byte (equivalente a XOR `0xFF`)
+4. **base64** — o resultado e seguro para transporte
+
+O ficheiro final e um **loader** que descodifica o payload em memoria e o executa. Nenhuma string do codigo original (nomes de features, APIs de executor, nomes de executor) fica legivel no ficheiro — os testes verificam isso explicitamente.
+
+> Nota: esta ofuscacao e de ofuscacao, nao de virtualizacao. Luraph converte o codigo numa maquina virtual interpretada, o que e mais caro de reverter mas tambem mais lento em runtime. Aqui a prioridade e um ficheiro pequeno e um boot rapido.
+
+O XOR e escrito com subtraccoes (`k - byte`) em vez do operador bitwise `~`, porque nem todas as versoes do Luau aceitam `~` e o bundle tem de correr em qualquer executor.
 
 ---
 
@@ -103,8 +122,8 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 
 ```bash
 bash tools/build.sh
-luau tools/test.lua          # 144 checks: enums, modulos, boot, abas, features, bypass
-luau tools/test_bundle.lua   # 28 checks: o bundle corre como ficheiro unico
+luau tools/test.lua          # 154 checks: enums, modulos, boot, abas, features, bypass
+luau tools/test_bundle.lua   # 30 checks: bundle ofuscado corre e nao expoe strings
 ```
 
 O mock simula `Instance`, sinais, `TweenService` (execucao instantanea), `Lighting`, `UserInputService` e `task` com tempo virtual, para que o boot completo corra headless.
@@ -122,6 +141,15 @@ E as enums do mock tem os **nomes e valores reais**. Isto importa: se o mock ace
 - `tools/enum_check.lua` compara os membros de `Enum` usados em `src/` com um catalogo explicito do Roblox, e verifica tambem que o mock nao tem membros a mais;
 - cada modulo e carregado isoladamente (seccao `[1b]` no `test.lua`), porque um erro no topo de um modulo so aparece quando esse modulo e o primeiro a ser carregado.
 
+### O mock simula o hook de verdade
+
+O mock **nao** ignora o bypass: implementa a metatable partilhada das instances (como no Roblox), o `__namecall`, `getnamecallmethod()`, `checkcaller()` e `hookmetamethod`. Por isso os testes conseguem verificar que:
+
+- o scan do jogo pela UI devolve `nil`
+- o resto do container continua visivel (sem falsos positivos)
+- o proprio menu se ve (o executor nao se bloqueia a si proprio)
+- o `getfenv` devolve um ambiente limpo ao jogo e o ambiente real ao executor
+
 Os enums usados e onde:
 
 | Enum | Onde |
@@ -134,18 +162,21 @@ Os enums usados e onde:
 | `Enum.ApplyStrokeMode` | `src/ui/widgets.lua`, `src/ui/window.lua`, `src/ui/intro.lua`, `src/ui/notify.lua` |
 | `Enum.TextXAlignment` / `Enum.TextYAlignment` / `Enum.TextTruncate` | `src/ui/widgets.lua`, `src/ui/window.lua`, `src/ui/intro.lua`, `src/ui/notify.lua` |
 | `Enum.SortOrder` / `Enum.VerticalAlignment` / `Enum.HorizontalAlignment` | `src/ui/notify.lua`, `src/ui/window.lua` |
-| `Enum.ZIndexBehavior` | `src/ui/compat.lua` |
 
 ---
 
 ## Abas
 
-| Aba | Conteudo |
-|---|---|
-| **Main** | Auto Farm (toggle), Kill All, Anti-Aim |
-| **Visuals** | ESP Box, ESP Names, Field of View, Fullbright, No Fog, Bloom, Brightness |
-| **Settings** | UI Scale, Background Opacity, Animations, Animation Speed, FPS Counter |
-| **Misc** | Copy Discord, Copy Server ID, Reconnect, Session Info |
+| Aba | Seccao | Conteudo |
+|---|---|---|
+| **Main** | Combat | Silent Aim, Aimbot, Hitbox Expander, Aim FOV, Aim Smooth, Aim Jitter, Hit Chance, Hitbox Scale |
+| **Visuals** | Overlay | ESP, ESP Box, ESP Names, ESP Health |
+| **Visuals** | Lighting | Fullbright, No Fog, Field of View, Brightness |
+| **Settings** | Interface | UI Scale, Background Opacity, Animations |
+| **Settings** | Performance | FPS Counter, Animation Speed |
+| **Misc** | Protection | Block Scans, Block Report, Anti-Kick, Clean getfenv |
+| **Misc** | Utilities | Copy Discord, Copy Server ID |
+| **Misc** | Session | Reconnect, Session Info |
 
 ---
 
@@ -182,13 +213,79 @@ Roblox nao tem `backdrop-filter`. O vidro e construido com o que existe:
 
 A aba actual desliza para a esquerda com fade (`GroupTransparency` -> 1). A nova entra pela direita com `Enum.EasingStyle.Back`. O indicador da sidebar desliza com o mesmo easing.
 
-### Compatibilidade
+### Combate (PvP)
 
-`src/ui/compat.lua` deteta o executor por `identifyexecutor()` e depois por probes (`syn`, `fluxus`, `delta`, `wrapy`, `krnl`, `codex`, `solara`, `hydrogen`, `arceus`). Cada probe e `pcall`-protegido.
+`src/features/combat.lua` tem tres modos, todos com o mesmo objectivo: acertar onde o outro jogador nao ve.
 
-Ordem do container da HUD: `gethui()` -> `CoreGui` -> `PlayerGui` -> `CoreScriptGui`.
+**Silent Aim** — reescreve o raycast do jogo (`Raycast` e `FindPartOnRayWithIgnoreList`) para apontar ao `Head` do inimigo. O tiro sai da camara, mas vai ao alvo: o movimento do jogador nao desfaz a mira.
 
-Clipboard: `setclipboard()` quando existe, `GuiService:SetClipboard()` como fallback.
+**Aimbot** — interpola a camara (`CFrame:Lerp`) na direccao do alvo. Controlado por:
+
+| Slider | Efeito |
+|---|---|
+| `Aim FOV` | raio (graus) a partir do qual o inimigo e considerado |
+| `Aim Smooth` | velocidade da interpolacao (mais alto = mais lento = mais humano) |
+| `Aim Jitter` | desvio aleatorio da mira |
+| `Hit Chance` | probabilidade de o tiro acertar |
+
+O `Hit Chance` e o que torna a mira humana: nem todos os tiros acertam, como um jogador real. Combinado com o jitter e o smooth, o comportamento nao e mecanico.
+
+O alvo e re-seleccionado de 3 em 3 frames e o jitter e actualizado de 7 em 7 — o loop de render nao aloca nada por frame.
+
+**Hitbox Expander** — aumenta as partes do corpo (`HumanoidRootPart`, `Head`, `UpperTorso`, `Torso`) por um factor configuravel, com:
+
+- `CanCollide` desligado nas partes expandidas (sem isso a fisica atirava o alvo para o ar)
+- trava da velocidade (`AssemblyLinearVelocity` / `AssemblyAngularVelocity`)
+- destaque vermelho (`Highlight`) a indicar onde esta a hitbox grande
+
+### Bypass / proteccao
+
+`src/features/protect.lua` e a camada anti-cheat. Tudo o que vem a seguir e opcional e pode ser ligado/desligado na aba **Misc**.
+
+**Hook manual de `__namecall`** — o `__namecall` vive na metatable partilhada por todas as instances do Roblox. Em vez de `hookmetamethod` (que os anti-cheats detectam procurando metatables modificadas), o codigo faz:
+
+```
+setreadonly(mt, false) -> rawset(mt, "__namecall", ...) -> setreadonly(mt, true)
+```
+
+Se a metatable nao for acessivel, cai para `hookmetamethod` como fallback. O metodo usado fica registado em `Protect.hookMethod` (`"manual"`, `"hookmetamethod"` ou `"none"`).
+
+**Bloqueio de scans** — quando o jogo procura a UI, o resultado e `nil`. O filtro so se aplica quando:
+
+- o receiver e um container onde a UI pode estar (os nossos containers, `CoreGui`, `PlayerGui`), e
+- a chamada vem do jogo (`checkcaller()` devolve `false` — a documentacao do Synapse diz que `checkcaller()` e `true` quando a thread foi criada pelo executor)
+
+Por isso o proprio menu continua a ver-se a si mesmo. Nomes filtrados: `ESP`, `Silent`, `Menu`, `Hitbox`, `Aimbot`, e o prefixo do menu.
+
+**Bloqueio de report** — `FireServer` / `InvokeServer` em remotes de report ou ban devolvem `nil`.
+
+**Anti-Kick** — `hookfunction` sobre `Kick` do `LocalPlayer`, para o cliente nao ser expulso.
+
+**`getfenv` limpo** — quando o jogo inspecciona o ambiente, recebe uma tabela que delega no ambiente real mas esconde os nomes das APIs do executor (`gethui`, `hookmetamethod`, `cloneref`, ...). As nossas chamadas veem o ambiente real, senao os modulos deixavam de encontrar as APIs.
+
+### Ambiente de execucao
+
+O erro classico em Roblox: `rawget(_G, "hookfunction")` devolve `nil`, porque a tabela global partilhada esta praticamente vazia — as APIs do executor sao injectadas no **ambiente do script**.
+
+Por isso `src/ui/compat.lua` expoe `Compat.execGlobal(nome)`, que procura em varios sitios, por ordem:
+
+1. o ambiente de execucao capturado no carregamento
+2. `getgenv()` (Synapse/Fluxus/Codex)
+3. `getfenv(0)` e `getfenv(1)`
+4. `_G`
+
+Todos os modulos usam `Compat.execGlobal` em vez de aceder a `_G` directamente.
+
+### Onde a UI e desenhada
+
+Ordem do container da HUD:
+
+1. `gethui()` (Synapse, Fluxus, Codex)
+2. pasta invisivel dentro de `workspace.CurrentCamera` (Delta, que nao expoe `gethui`)
+3. `CoreGui`
+4. `PlayerGui` (so em Studio — num executor sao os containers que o anti-cheat varre)
+
+`PlayerGui` e `CoreGui` nunca sao usados num executor: sao exactamente os containers que o anti-cheat procura.
 
 ### Tipografia
 
@@ -207,6 +304,14 @@ inexistente de uma enum lanca erro no motor (`X is not a valid member of
 Enum`) e isso rebentava o carregamento do modulo inteiro antes de o fallback
 poder ser alcancado. O `Enum.Font` e a ultima rede: `Gotham`,
 `GothamMedium`, `SourceSansSemibold`, `GothamBold`.
+
+---
+
+## Cache do CDN
+
+O `raw.githubusercontent.com` tem `max-age=300`. Depois de um push, o link pode
+servir a versao anterior durante cerca de 5 minutos. Se o menu nao actualizar,
+espera 5 minutos e volta a colar o link.
 
 ---
 

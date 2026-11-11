@@ -23,7 +23,11 @@ function Init.boot()
 	-- estar activo antes de a UI existir, senao ha uma janela em que um
 	-- scan consegue encontrar o nosso container
 	local Protect = require("src/features/protect")
+	-- o hook e global: tem de estar activo antes de a UI existir, senao ha
+	-- uma janela em que um scan encontra o nosso container
 	Protect.install()
+	Protect.installAntiKick()
+	Protect.installGetfenvGuard()
 
 	-- importa os modulos de features para registarem os seus descriptors
 	require("src/features/visuals")

@@ -24,6 +24,7 @@ out/
 # Os ficheiros intermedios do build nao sao versionados.
 dist/*.source.lua
 dist/sources.lua
+dist/payload.lua
 
 # Editor
 .vscode/

@@ -445,15 +445,69 @@ Instance.__index = Instance
 
 local created = 0
 
+-- Metatable partilhada, como no Roblox: todas as instances usam a mesma e
+-- o __namecall vive nela. E aqui que o hook manual (setreadonly + rawset)
+-- e instalado, por isso o mock precisa de a expor.
+--
+-- O __namecall original despacha para o metodo real, respecting o
+-- metodo em curso (currentNameCall).
+-- A classe Instance e o indice de metodos (como o Roblox).
+-- E declarado aqui porque o dispatcher de __namecall precisa dele.
+local instanceIndex = Instance
+
+-- Os metodos "crus" (sem passar pelo hook), para o hook nao recursar.
+local RAW = {}
+
+-- currentNameCall e o metodo em curso, o equivalente ao getnamecallmethod()
+-- do executor.
+local currentNameCall = { value = nil }
+
+local SharedMeta = {}
+
+-- __index delega na classe (Instance). Instance.__index e uma funcao de
+-- lookup, por isso a delegacao tem de a invocar (e nao usar a tabela).
+SharedMeta.__index = function(self, key)
+	return Instance.__index(self, key)
+end
+
+-- __newindex tambem: e o que move o objecto entre listas de filhos
+SharedMeta.__newindex = function(self, key, value)
+	return Instance.__newindex(self, key, value)
+end
+
+local function sharedNamecall(self, ...)
+	local method = currentNameCall.value
+	if method == nil then
+		return nil
+	end
+	-- so a versao crua: chamar a versao hooked aqui seria recursao
+	local fn = RAW[method]
+	if type(fn) ~= "function" then
+		return nil
+	end
+	return fn(self, ...)
+end
+
+SharedMeta.__namecall = sharedNamecall
+
+
 function Instance.new(className, parent)
 	local self = setmetatable({
 		ClassName = className,
 		Name = className,
-		Parent = nil,
 		Children = {},
 		Attributes = {},
 		_listeners = {},
 	}, Instance)
+	-- Parent nao e inicializado de proposito: se a chave existisse, o
+	-- __newindex nunca seria chamado e o objeto nunca entraria na lista
+	-- de filhos do pai.
+	-- No Roblox todas as instances partilham a mesma metatable, e e
+	-- nela que o __namecall vive (e onde o hook manual e instalado).
+	-- O mock reproduz isso: SharedMeta e a metatable real das instances.
+	if SharedMeta ~= nil then
+		setmetatable(self, SharedMeta)
+	end
 
 	if className == "TextLabel" or className == "TextButton" then
 		self.Text = ""
@@ -567,11 +621,40 @@ function Instance:Destroy()
 	self.Children = {}
 end
 
-function Instance:GetChildren()
+-- Quando existe um hook de __namecall instalado, as chamadas de metodo
+-- passam por ele, tal como no Roblox. E o que permite testar o bypass a
+-- serio: o hook ve o metodo e o receiver.
+--
+-- O hook pode estar em dois sitios:
+--   - na metatable partilhada (hook manual: setreadonly + rawset)
+--   - em __namecall_hook na propria instancia (hookmetamethod)
+--
+-- Os metodos "crus" (sem passar pelo hook), para o hook nao recursar.
+
+local function callNamecall(self, method, ...)
+	local hook = rawget(self, "__namecall_hook")
+	if hook == nil then
+		-- hook manual: o __namecall vive na metatable partilhada
+		local meta = getmetatable(self)
+		if type(meta) == "table" then
+			hook = rawget(meta, "__namecall")
+		end
+	end
+	if hook == nil then
+		return nil, false
+	end
+	local previous = currentNameCall.value
+	currentNameCall.value = method
+	local results = table.pack(hook(self, ...))
+	currentNameCall.value = previous
+	return table.unpack(results, 1, results.n), true
+end
+
+function RAW.GetChildren(self)
 	return self.Children
 end
 
-function Instance:GetDescendants()
+function RAW.GetDescendants(self)
 	local out = {}
 	local function walk(node)
 		for _, child in ipairs(node.Children) do
@@ -583,7 +666,23 @@ function Instance:GetDescendants()
 	return out
 end
 
-function Instance:FindFirstChildOfClass(className)
+function Instance:GetChildren()
+	local result, handled = callNamecall(self, "GetChildren")
+	if handled then
+		return result
+	end
+	return RAW.GetChildren(self)
+end
+
+function Instance:GetDescendants()
+	local result, handled = callNamecall(self, "GetDescendants")
+	if handled then
+		return result
+	end
+	return RAW.GetDescendants(self)
+end
+
+function RAW.FindFirstChildOfClass(self, className)
 	for _, child in ipairs(self.Children) do
 		if child.ClassName == className then
 			return child
@@ -592,13 +691,29 @@ function Instance:FindFirstChildOfClass(className)
 	return nil
 end
 
-function Instance:FindFirstChild(name)
+function RAW.FindFirstChild(self, name)
 	for _, child in ipairs(self.Children) do
 		if child.Name == name then
 			return child
 		end
 	end
 	return nil
+end
+
+function Instance:FindFirstChildOfClass(className)
+	local result, handled = callNamecall(self, "FindFirstChildOfClass", className)
+	if handled then
+		return result
+	end
+	return RAW.FindFirstChildOfClass(self, className)
+end
+
+function Instance:FindFirstChild(name)
+	local result, handled = callNamecall(self, "FindFirstChild", name)
+	if handled then
+		return result
+	end
+	return RAW.FindFirstChild(self, name)
 end
 
 function Instance:GetAttribute(name)
@@ -668,7 +783,6 @@ local function makeEventSignal(instance, name)
 end
 
 -- indexacao: eventos devolvem o sinal do objecto, o resto vem da classe
-local instanceIndex = Instance
 
 local function detachFromParent(self)
 	local parent = rawget(self, "Parent")
@@ -689,6 +803,7 @@ local function attachToParent(self, parent)
 end
 
 Instance.__index = function(self, key)
+	-- os sinais vem primeiro: _signals e um campo interno
 	if eventSet[key] then
 		local signal = rawget(self, "_signals")
 		if not signal then
@@ -699,6 +814,11 @@ Instance.__index = function(self, key)
 			signal[key] = makeEventSignal(self, key)
 		end
 		return signal[key]
+	end
+	-- campos proprios da instance (Children, Attributes, ClassName, ...)
+	local own = rawget(self, key)
+	if own ~= nil then
+		return own
 	end
 	return instanceIndex[key]
 end
@@ -991,6 +1111,12 @@ local gameMock = {
 	end,
 }
 
+-- o game usa a mesma metatable partilhada que as instances
+setmetatable(gameMock, SharedMeta)
+Roblox.sharedMeta = SharedMeta
+
+
+
 -- ===================== task (com tempo virtual) =====================
 -- O mock simula o event loop do Roblox: task.wait suspende a corrotina,
 -- task.delay agenda callbacks e o teste avanca o tempo com pump().
@@ -1095,6 +1221,7 @@ end
 --- @return table env (usar como setfenv target)
 function Roblox.install()
 	local env = setmetatable({}, { __index = getfenv(0) })
+	env.getmetatable = getmetatable
 
 	env.Instance = Instance
 	env.Color3 = Color3
@@ -1119,31 +1246,88 @@ function Roblox.install()
 	env.game = gameMock
 	env.workspace = workspaceMock
 	env.task = taskMock
-	-- APIs de executor simuladas: o codigo tem de correr com e sem elas
-	env.hookmetamethod = function()
-		return function()
-			return nil
-		end
+	-- APIs de executor simuladas: o codigo tem de correr com e sem elas.
+	--
+	-- hookmetamethod e funcional: guarda o handler por instancia e
+	-- invoca-o com o metodo em curso, para que o bypass seja testado.
+	env.hookmetamethod = function(target, metamethod, handler)
+		local old = rawget(target, "__namecall_hook")
+		rawset(target, "__namecall_hook", handler)
+		return old or function() return nil end
 	end
 	env.hookfunction = function(old)
 		return old
 	end
+	-- checkcaller(): true quando a thread foi criada pelo executor.
+	-- O mock simula as duas: checkcallerValue = false significa "chamada
+	-- do jogo" (o anti-cheat), true significa "chamada do executor".
 	env.checkcaller = function()
-		return false
+		return env.__mock.checkcallerValue == true
 	end
+	-- o estado e por env: cada install tem o seu
 	env.getnamecallmethod = function()
-		return nil
+		return currentNameCall.value
 	end
-	env.setreadonly = function()
+	env.setreadonly = function(tbl, readonly)
+		-- o mock nao bloqueia escritas, mas regista o estado para o teste
+		rawset(tbl, "__readonly", readonly == true)
 		return true
+	end
+	-- getfenv(): devolve o ambiente onde o codigo corre. O Luau CLI
+	-- nao tem getfenv, por isso o mock expoe-o para que a proteccao
+	-- contra inspeccao de ambiente possa ser testada.
+	env.getfenv = function(level)
+		if level == nil or level == 0 then
+			return env
+		end
+		return env
+	end
+	-- loadstring(): nos executores, o chunk herda o ambiente de quem
+	-- chama (e por isso que as APIs do executor ficam visiveis dentro
+	-- do codigo compilado). O mock reproduz isso.
+	env.loadstring = function(source, chunkName)
+		local ok, chunk = pcall(loadstring, source, chunkName)
+		if not ok or chunk == nil then
+			return nil
+		end
+		pcall(setfenv, chunk, env)
+		return chunk
 	end
 	env.cloneref = function(instance)
 		return instance
+	end
+	-- gethui(): existe nos executores de PC (Synapse, Fluxus, Codex).
+	-- No mock devolve nil, para se testar o fallback (pasta na camara).
+	env.gethui = function()
+		return nil
 	end
 	env.__mock = {
 		pump = taskMock.pump,
 		clock = taskMock.clock,
 		drawings = createdDrawings,
+		checkcallerValue = false,
+		currentNameCall = currentNameCall,
+		-- o ambiente onde o codigo corre: o compat.lua precisa dele para
+		-- localizar as APIs de executor (que aqui vivem no proprio env)
+		env = env,
+	}
+	-- marcador no proprio env: o compat.lua le-o como global simples,
+	-- que dentro do modulo resolve para este env (e nao para o do
+	-- script de teste, que e o que getfenv(1) devolve no Luau CLI)
+	env.__menu_mock = env.__mock
+	-- As APIs de executor tambem ficam num canal que o protect.lua
+	-- consegue ler sem getfenv: o proprio env (via __mock.executorApi).
+	-- Num executor real elas vivem no ambiente do script.
+	env.__mock.executorApi = {
+		hookmetamethod = env.hookmetamethod,
+		hookfunction = env.hookfunction,
+		checkcaller = env.checkcaller,
+		getnamecallmethod = env.getnamecallmethod,
+		setreadonly = env.setreadonly,
+		cloneref = env.cloneref,
+		getfenv = env.getfenv,
+		getmetatable = getmetatable,
+		gethui = env.gethui,
 	}
 
 	Roblox.env = env

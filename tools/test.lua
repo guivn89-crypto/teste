@@ -331,6 +331,46 @@ if ok and instance then
 	check("remote de report reconhecido", protect.isReportRemote({ Name = "ReportPlayer" }) == true)
 	check("remote normal nao reconhecido", protect.isReportRemote({ Name = "GunFire" }) == false)
 
+	-- o bypass: um scan do jogo pela UI devolve nil, mas o resto do
+	-- container continua visivel e o nosso proprio codigo nao se bloqueia.
+	-- Usa o protect ja carregado no env principal, porque o hook vive na
+	-- metatable partilhada das instances (como no Roblox).
+	local protectModule = loaded["src/features/protect"]
+	protectModule.install()
+	check("hook manual instalado", protectModule.hookMethod == "manual", protectModule.hookMethod)
+
+	local coreGui = env.game:GetService("CoreGui")
+	local fakeGui = env.Instance.new("Folder")
+	fakeGui.Name = "MenuHyzerlx"
+	fakeGui.Parent = coreGui
+	local legitGui = env.Instance.new("Folder")
+	legitGui.Name = "LegitGui"
+	legitGui.Parent = coreGui
+
+	env.__mock.checkcallerValue = false -- chamada do jogo (o anti-cheat)
+	check("scan do jogo pela UI bloqueado", coreGui:FindFirstChild("MenuHyzerlx") == nil)
+	check("scan do jogo por nome legitimo passa", coreGui:FindFirstChild("LegitGui") ~= nil)
+
+	env.__mock.checkcallerValue = true -- chamada do executor
+	check("scan do proprio menu passa", coreGui:FindFirstChild("MenuHyzerlx") ~= nil)
+
+	-- proteccao de getfenv: o jogo ve um ambiente limpo (sem as APIs do
+	-- executor), mas o nosso proprio codigo ve o ambiente real
+	local guardInstalled = protect.installGetfenvGuard()
+	check("guard de getfenv instalado", guardInstalled == true)
+	if guardInstalled then
+		env.__mock.checkcallerValue = false -- chamada do jogo
+		local gameEnv = env.getfenv(0)
+		check("jogo nao ve gethui", rawget(gameEnv, "gethui") == nil)
+		check("jogo nao ve hookmetamethod", rawget(gameEnv, "hookmetamethod") == nil)
+		check("jogo nao ve cloneref", rawget(gameEnv, "cloneref") == nil)
+
+		env.__mock.checkcallerValue = true -- chamada do executor
+		local ownEnv = env.getfenv(0)
+		check("executor ve gethui", rawget(ownEnv, "gethui") ~= nil)
+		check("executor ve hookmetamethod", rawget(ownEnv, "hookmetamethod") ~= nil)
+	end
+
 	-- silent aim: o raycast e reescrito para o Head do inimigo
 	local handlerCount = #protect.handlers
 	combat.setSilentAim(true)
@@ -399,7 +439,7 @@ if ok and instance then
 	check("detecta mobile", compat.isMobile() == true)
 	check("hud parent resolve", compat.getHudParent() ~= nil)
 	check("clipboard guard sem crash", compat.copyToClipboard("teste") ~= nil)
-	check("sem APIs de executor = executa", compat.hasGetHui() == false)
+	check("mock simula um executor", compat.hasGetHui() == true)
 	check("cloneref degrada para a referencia original", compat.cloneRef(env.game) == env.game)
 	check("Drawing API presente", compat.hasDrawing() == true)
 

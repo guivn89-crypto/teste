@@ -1,0 +1,17 @@
+src/util/anim.lua
+src/util/state.lua
+src/ui/theme.lua
+src/ui/compat.lua
+src/ui/icons.lua
+src/ui/widgets.lua
+src/ui/notify.lua
+src/ui/window.lua
+src/ui/intro.lua
+src/ui/tabs.lua
+src/features/registry.lua
+src/features/visuals.lua
+src/features/combat.lua
+src/features/protect.lua
+src/features/settings.lua
+src/features/misc.lua
+src/init.lua

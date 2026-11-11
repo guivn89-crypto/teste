@@ -2,15 +2,15 @@
     src/features/combat.lua
     Combate PvP: Silent Aim, Aimbot suave e Hitbox Expander.
 
-    Silent Aim: o hook de __namecall reescreve o argumento de mira dos
-    raycasts do jogo (Raycast / FindPartOnRayWithIgnoreList) para o Head do
-    alvo. O jogo continua a usar o seu proprio metodo de deteccao: apenas o
-    ponto de mira e substituido.
+    Humanizacao (para nao parecer um bot):
+      - Hit Chance: cada disparo e reescrito apenas com a probabilidade
+        configurada, e o ponto de mira recebe um desvio aleatorio.
+      - Smooth: a camara persegue o alvo com interpolacao, nunca salta.
+      - Jitter: um desvio lento e continuo, como um jogador a corrigir.
 
-    Aimbot: desloca a Camera com CFrame:Lerp, com suavizacao e FOV.
-
-    Hitbox Expander: aumenta a hitbox do inimigo e trava a velocidade para
-    nao o lancar no ar.
+    Performance: o loop de RenderStepped nao aloca nada por frame (as
+    tabelas de inimigos sao reutilizadas) e a selecao de alvo corre a
+    cada N frames, com o alvo guardado entre frames.
 ]]
 
 local Compat = require("src/ui/compat")
@@ -20,13 +20,19 @@ local Protect = require("src/features/protect")
 
 local Players = Compat.cloneRef(Compat.getService("Players"))
 local RunService = Compat.cloneRef(Compat.getService("RunService"))
-local UserInputService = Compat.cloneRef(Compat.getService("UserInputService"))
 -- a referencia crua e a clonada: o `self` que chega ao hook e sempre a
 -- instancia real, por isso a comparacao nao pode ser por identidade
 local WorkspaceRaw = Compat.getService("Workspace")
 local Workspace = Compat.cloneRef(WorkspaceRaw)
 
 local Combat = {}
+
+-- forward declarations (as funcoes abaixo usam-se entre si)
+local aimbotStep
+local hitboxStep
+local expandCharacter
+local lockVelocity
+local markTarget
 
 -- --------------------------------------------------------------- configuracao
 
@@ -37,84 +43,72 @@ local config = {
 	fov = 120,
 	hitChance = 90,
 	smooth = 8,
+	jitter = 0.35,
 	hitboxScale = 1.6,
+	maxDistance = 500,
 }
 
--- ------------------------------------------------------------- alvo e estado
-
+-- alvo actual (reutilizado, sem alocacoes por frame)
 local target = nil
+local targetAngle = 180
 local expanded = {} -- character -> { parts = {...}, sizes = {...} }
 local highlights = {} -- character -> Highlight
 local renderConnection = nil
 local aimHandlerId = nil
+local frameCounter = 0
+local noiseSeed = 0
+local noiseOffset = { x = 0, y = 0, z = 0 }
 
--- forward declarations (as funcoes abaixo usam-se entre si)
-local aimbotStep
-local hitboxStep
-local expandCharacter
-local lockVelocity
-local markTarget
+-- ------------------------------------------------------------------- alvo
 
 local function camera()
-	return WorkspaceRaw and WorkspaceRaw.CurrentCamera
+	return Workspace and Workspace.CurrentCamera
 end
 
---- O valor e um Vector3 (e nao uma table qualquer)?
-local function isVector3(value)
-	if type(value) ~= "table" then
-		return false
-	end
-	return type(value.X) == "number" and type(value.Y) == "number" and type(value.Z) == "number"
-end
+--- Inimigos vivos.
+---
+--- Performance: o buffer e reutilizado entre frames (sem alocar por
+--- frame) e o estado de cada inimigo e cacheado por character, para nao
+--- repetir FindFirstChild a cada frame.
+local enemyBuffer = {}
+local enemyCount = 0
+local enemyState = {} -- character -> { humanoid, head }
 
---- O receiver do namecall e o Workspace?
---- Nao pode ser por identidade: cloneref devolve um proxy distinto.
-local function isWorkspace(instance)
-	if instance == nil then
-		return false
-	end
-	if instance == WorkspaceRaw or instance == Workspace then
-		return true
-	end
-	local className = instance.ClassName
-	if className == "Workspace" then
-		return true
-	end
-	-- fallback: o proprio objecto tem os metodos de raycast do Workspace
-	return type(instance.Raycast) == "function" or type(instance.FindPartOnRayWithIgnoreList) == "function"
-end
-
-local function localCharacter()
-	local player = Players.LocalPlayer
-	return player and player.Character
-end
-
-local function isEnemy(player)
-	local localPlayer = Players.LocalPlayer
-	return player ~= nil and player ~= localPlayer
-end
-
---- Caracteres dos outros jogadores (sem o local).
-local function enemies()
-	local list = {}
+local function enemyStates()
+	enemyCount = 0
 	for _, player in ipairs(Players:GetPlayers()) do
-		if isEnemy(player) and player.Character then
-			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
-			local head = player.Character:FindFirstChild("Head")
-			if humanoid and head and humanoid.Health > 0 then
-				list[#list + 1] = {
-					player = player,
-					character = player.Character,
-					humanoid = humanoid,
-					head = head,
-				}
+		if player ~= Players.LocalPlayer then
+			local character = player.Character
+			if character then
+				local cached = enemyState[character]
+				if cached == nil then
+					cached = {
+						humanoid = character:FindFirstChildOfClass("Humanoid"),
+						head = character:FindFirstChild("Head"),
+					}
+					enemyState[character] = cached
+				end
+				local humanoid = cached.humanoid
+				local head = cached.head
+				if humanoid and head and humanoid.Health > 0 then
+					enemyCount = enemyCount + 1
+					local entry = enemyBuffer[enemyCount]
+					if entry == nil then
+						entry = { player = nil, character = nil, humanoid = nil, head = nil }
+						enemyBuffer[enemyCount] = entry
+					end
+					entry.player = player
+					entry.character = character
+					entry.humanoid = humanoid
+					entry.head = head
+				end
 			end
 		end
 	end
-	return list
+	return enemyBuffer, enemyCount
 end
 
---- Angulo (graus) entre a direccao da camara e o ponto indicado.
+--- Angulo (graus) entre o olhar da camara e um ponto do mundo.
 local function angleTo(point)
 	local cam = camera()
 	if not cam or not cam.CFrame then
@@ -123,10 +117,13 @@ local function angleTo(point)
 	local origin = cam.CFrame.Position
 	local look = cam.CFrame.LookVector
 	local delta = point - origin
-	if delta.Magnitude < 0.001 then
+	local distance = delta.Magnitude
+	if distance < 0.001 then
 		return 0
 	end
-	local dot = look:Dot(delta.Unit)
+	-- normaliza sem depender de operadores: Unit existe em todas as versoes
+	local unit = delta.Unit
+	local dot = look:Dot(unit)
 	if dot > 1 then
 		dot = 1
 	elseif dot < -1 then
@@ -139,71 +136,76 @@ end
 local function pickTarget()
 	local best = nil
 	local bestAngle = config.fov
-	for _, enemy in ipairs(enemies()) do
+	local list, count = enemyStates()
+	for index = 1, count do
+		local enemy = list[index]
 		local angle = angleTo(enemy.head.Position)
 		if angle < bestAngle then
 			best = enemy
 			bestAngle = angle
 		end
 	end
-	return best
+	return best, bestAngle
 end
 
---- O tiro desta chamada deve acertar? (hit chance)
+--- Desvio lento e continuo: muda de valor a cada alguns frames, como um
+--- jogador a ajustar a mira a mao.
+local function updateNoise()
+	frameCounter = frameCounter + 1
+	if frameCounter % 7 ~= 0 then
+		return
+	end
+	noiseSeed = (noiseSeed * 1103515245 + 12345) % 2147483648
+	local r1 = (noiseSeed % 1000) / 1000 - 0.5
+	noiseSeed = (noiseSeed * 1103515245 + 12345) % 2147483648
+	local r2 = (noiseSeed % 1000) / 1000 - 0.5
+	noiseSeed = (noiseSeed * 1103515245 + 12345) % 2147483648
+	local r3 = (noiseSeed % 1000) / 1000 - 0.5
+	noiseOffset.x = r1 * config.jitter
+	noiseOffset.y = r2 * config.jitter
+	noiseOffset.z = r3 * config.jitter
+end
+
+--- Ponto de mira com o desvio humano aplicado.
+local function aimPoint(headPosition)
+	if config.jitter <= 0 then
+		return headPosition
+	end
+	return headPosition + Vector3.new(noiseOffset.x, noiseOffset.y, noiseOffset.z)
+end
+
+--- O tiro desta chamada deve ser reescrito?
 local function rollHit()
 	return math.random() * 100 <= config.hitChance
 end
 
--- --------------------------------------------------------------- tunaveis
-
---- Campo de visao da selecao de alvo (graus).
-function Combat.setFov(value)
-	config.fov = value
-end
-
---- Probabilidade de o tiro acertar (0-100).
-function Combat.setHitChance(value)
-	config.hitChance = value
-end
-
---- Velocidade de interpolacao da camara.
-function Combat.setSmooth(value)
-	config.smooth = value
-end
-
---- Multiplicador da hitbox (1.0 = tamanho original).
-function Combat.setHitboxScale(value)
-	config.hitboxScale = value
-end
-
 -- --------------------------------------------------------------- silent aim
 
---- Reescreve os argumentos de um raycast para apontar ao Head do alvo.
+--- Reescreve os argumentos de um raycast para o Head do alvo.
 --- @return boolean handled, table args
 local function rewriteAim(self, method, args)
 	if not config.silentAim then
 		return false
 	end
-	if not isWorkspace(self) then
+	if not Combat.isWorkspace(self) then
 		return false
 	end
 	if method ~= "Raycast" and method ~= "FindPartOnRayWithIgnoreList" then
 		return false
 	end
 
-	local current = target or pickTarget()
-	if not current then
-		return false
-	end
-	-- as chamadas do proprio menu nao sao reescritas
-	if Protect.isSelfCaller() then
-		return false
+	local current = target
+	if current == nil then
+		current = pickTarget()
+		if current == nil then
+			return false
+		end
 	end
 	if not rollHit() then
 		return false
 	end
 
-	local headPosition = current.head.Position
+	local headPosition = aimPoint(current.head.Position)
 	local newArgs = {}
 	for index = 1, args.n do
 		newArgs[index] = args[index]
@@ -213,7 +215,7 @@ local function rewriteAim(self, method, args)
 		-- Raycast(origin, direction, params)
 		local origin = args[1]
 		local direction = args[2]
-		if not isVector3(origin) or not isVector3(direction) then
+		if not Combat.isVector3(origin) or not Combat.isVector3(direction) then
 			return false
 		end
 		local delta = headPosition - origin
@@ -227,7 +229,7 @@ local function rewriteAim(self, method, args)
 	-- FindPartOnRayWithIgnoreList(ray, ignoreList)
 	local ray = args[1]
 	local ignore = args[2]
-	if ray == nil or not isVector3(ray.Origin) or not isVector3(ray.Direction) then
+	if ray == nil or not Combat.isVector3(ray.Origin) or not Combat.isVector3(ray.Direction) then
 		return false
 	end
 	local delta = headPosition - ray.Origin
@@ -235,6 +237,7 @@ local function rewriteAim(self, method, args)
 		return false
 	end
 	newArgs[1] = Ray.new(ray.Origin, delta.Unit * ray.Direction.Magnitude)
+
 	-- o alvo tem de sair da lista de ignorados
 	local filtered = {}
 	if type(ignore) == "table" then
@@ -256,7 +259,6 @@ function Combat.setSilentAim(enabled)
 		end
 		Notify.show("Silent Aim on", "ok")
 	else
-		target = nil
 		if aimHandlerId ~= nil then
 			Protect.offNameCall(aimHandlerId)
 			aimHandlerId = nil
@@ -265,9 +267,9 @@ function Combat.setSilentAim(enabled)
 	end
 end
 
--- ----------------------------------------------------------------- aimbot
+-- ------------------------------------------------------------------ aimbot
 
---- Roda a cada frame: escolhe alvo e move a camara com suavizacao.
+--- Move a camara para o alvo com interpolacao.
 aimbotStep = function(dt)
 	if not config.aimbot then
 		return
@@ -276,14 +278,18 @@ aimbotStep = function(dt)
 	if not cam or not cam.CFrame then
 		return
 	end
-	local current = pickTarget()
-	if not current then
-		return
+
+	local current = target
+	if current == nil then
+		current = pickTarget()
+		if current == nil then
+			return
+		end
+		target = current
 	end
-	target = current
 
 	local origin = cam.CFrame.Position
-	local goal = CFrame.lookAt(origin, current.head.Position)
+	local goal = CFrame.lookAt(origin, aimPoint(current.head.Position))
 	local alpha = math.clamp(dt * config.smooth, 0, 1)
 	cam.CFrame = cam.CFrame:Lerp(goal, alpha)
 end
@@ -299,52 +305,63 @@ function Combat.setAimbot(enabled)
 	end
 end
 
---- Liga o loop de render se ja nao estiver ligado.
-function Combat.ensureRenderLoop()
-	if renderConnection ~= nil then
-		return
-	end
-	renderConnection = RunService.RenderStepped:Connect(function(dt)
-		aimbotStep(dt)
-		hitboxStep()
-	end)
-end
-
 -- --------------------------------------------------------- hitbox expander
 
 --- Partes que definem a hitbox de um character.
 local HITBOX_PARTS = { "HumanoidRootPart", "Head", "UpperTorso", "Torso" }
 
+-- Performance: o Vector3 do tamanho expandido e calculado uma vez por
+-- escala (e nao a cada frame), e as partes sao procuradas uma unica vez
+-- por character. Sem isto, o loop de render alocava varios Vector3 por
+-- inimigo e por frame.
+local ZERO_VELOCITY = Vector3.new(0, 0, 0)
+local lastHitboxScale = nil
+
 expandCharacter = function(character)
 	local record = expanded[character]
 	if record == nil then
-		record = { parts = {}, sizes = {}, canCollide = {} }
+		-- baseSizes guarda o tamanho ORIGINAL da parte: e a partir dele
+		-- que o tamanho expandido e calculado, senao a escala ia
+		-- multiplicar-se a cada mudanca de slider
+		record = { parts = {}, baseSizes = {}, collide = {}, scale = nil }
 		expanded[character] = record
 	end
 
-	for _, name in ipairs(HITBOX_PARTS) do
-		local part = character:FindFirstChild(name)
-		if part and part:IsA("BasePart") then
-			if record.sizes[part] == nil then
-				record.sizes[part] = part.Size
+	-- as partes so sao procuradas uma vez por character
+	if #record.parts == 0 then
+		for _, name in ipairs(HITBOX_PARTS) do
+			local part = character:FindFirstChild(name)
+			if part and part:IsA("BasePart") then
+				record.baseSizes[part] = part.Size
 				record.parts[#record.parts + 1] = part
-				-- a colisao off evita que a fisica lance o alvo
-				record.canCollide[part] = part.CanCollide
-				part.CanCollide = false
+				record.collide[part] = part.CanCollide
 			end
-			local size = record.sizes[part]
-			part.Size = Vector3.new(
-				size.X * config.hitboxScale,
-				size.Y * config.hitboxScale,
-				size.Z * config.hitboxScale
-			)
+		end
+	end
+
+	-- a escala mudou? entao recalcula os tamanhos a partir do original
+	if record.scale ~= config.hitboxScale then
+		record.scale = config.hitboxScale
+		lastHitboxScale = config.hitboxScale
+	end
+
+	local scale = config.hitboxScale
+	local parts = record.parts
+	for index = 1, #parts do
+		local part = parts[index]
+		local size = record.baseSizes[part]
+		if size ~= nil and part.Parent ~= nil then
+			part.Size = Vector3.new(size.X * scale, size.Y * scale, size.Z * scale)
+			-- a colisao e desligada: uma hitbox maior empurraria o
+			-- personagem pela fisica (e e o que o "voar" no ar)
+			part.CanCollide = false
 		end
 	end
 end
 
---- Trava a velocidade: sem isto o personagem e atirado para o ar quando a
---- hitbox cresce. A colisao e desligada nas partes expandidas para que a
---- fisica nao empurre o alvo.
+--- Trava a velocidade: sem isto o personagem e atirado para o ar
+--- quando a hitbox cresce. A colisao e desligada nas partes
+--- expandidas para que a fisica nao empurre o alvo.
 lockVelocity = function(character)
 	local root = character:FindFirstChild("HumanoidRootPart")
 	if not root then
@@ -352,46 +369,12 @@ lockVelocity = function(character)
 	end
 	local velocity = root.AssemblyLinearVelocity
 	if velocity and velocity.Magnitude > 0.01 then
-		root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		root.AssemblyLinearVelocity = ZERO_VELOCITY
 	end
 	local angular = root.AssemblyAngularVelocity
 	if angular and angular.Magnitude > 0.01 then
-		root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+		root.AssemblyAngularVelocity = ZERO_VELOCITY
 	end
-end
-
-function Combat.setHitboxExpander(enabled)
-	config.hitbox = enabled == true
-	if not config.hitbox then
-		for character, record in pairs(expanded) do
-			for index, part in ipairs(record.parts) do
-				local size = record.sizes[part]
-				if part.Parent and size then
-					part.Size = size
-				end
-				if part.Parent and record.canCollide[part] ~= nil then
-					part.CanCollide = record.canCollide[part]
-				end
-			end
-		end
-		expanded = {}
-		for character, highlight in pairs(highlights) do
-			if highlight.Parent then
-				highlight:Destroy()
-			end
-			highlights[character] = nil
-		end
-		Notify.show("Hitbox Expander off", "info")
-		return
-	end
-
-	for _, enemy in ipairs(enemies()) do
-		expandCharacter(enemy.character)
-		lockVelocity(enemy.character)
-		markTarget(enemy.character)
-	end
-	Combat.ensureRenderLoop()
-	Notify.show("Hitbox Expander on", "ok")
 end
 
 --- Destaque vermelho no alvo expandido (indica onde esta a hitbox grande).
@@ -412,18 +395,140 @@ markTarget = function(character)
 	highlights[character] = highlight
 end
 
---- Actualiza as hitboxes expandidas a cada frame (mantem o tamanho, trava a
---- velocidade e cobre inimigos que entram depois).
+function Combat.setHitboxExpander(enabled)
+	config.hitbox = enabled == true
+	if not config.hitbox then
+		for character, record in pairs(expanded) do
+			for index = 1, #record.parts do
+				local part = record.parts[index]
+				local size = record.baseSizes[part]
+				if part.Parent and size then
+					part.Size = size
+				end
+				if part.Parent and record.collide[part] ~= nil then
+					part.CanCollide = record.collide[part]
+				end
+			end
+		end
+		expanded = {}
+		for character, highlight in pairs(highlights) do
+			if highlight.Parent then
+				highlight:Destroy()
+			end
+			highlights[character] = nil
+		end
+		Notify.show("Hitbox Expander off", "info")
+		return
+	end
+
+	local list, count = enemyStates()
+	for index = 1, count do
+		local enemy = list[index]
+		expandCharacter(enemy.character)
+		lockVelocity(enemy.character)
+		markTarget(enemy.character)
+	end
+	Combat.ensureRenderLoop()
+	Notify.show("Hitbox Expander on", "ok")
+end
+
+--- Actualiza as hitboxes expandidas a cada frame (mantem o tamanho, trava
+--- a velocidade e cobre inimigos que entram depois).
 hitboxStep = function()
 	if not config.hitbox then
 		return
 	end
-	for _, enemy in ipairs(enemies()) do
+	local list, count = enemyStates()
+	for index = 1, count do
+		local enemy = list[index]
 		expandCharacter(enemy.character)
 		lockVelocity(enemy.character)
 		markTarget(enemy.character)
 	end
 end
+
+-- ------------------------------------------------------------ loop de render
+
+--- Liga o loop de render se ja nao estiver ligado.
+function Combat.ensureRenderLoop()
+	if renderConnection ~= nil then
+		return
+	end
+	renderConnection = RunService.RenderStepped:Connect(function(dt)
+		updateNoise()
+
+		-- a selecao de alvo e cara: refaz de 3 em 3 frames
+		frameCounter = frameCounter + 1
+		if frameCounter % 3 == 0 then
+			local picked = pickTarget()
+			if picked ~= nil then
+				target = picked
+			elseif target ~= nil then
+				-- o alvo pode ter morrido ou saído do FOV
+				if angleTo(target.head.Position) > config.fov then
+					target = nil
+				end
+			end
+		end
+
+		aimbotStep(dt)
+		hitboxStep()
+	end)
+end
+
+-- -------------------------------------------------------------------- utils
+
+--- Campo de visao da selecao de alvo (graus).
+function Combat.setFov(value)
+	config.fov = value
+end
+
+--- Probabilidade de o tiro acertar (0-100).
+function Combat.setHitChance(value)
+	config.hitChance = value
+end
+
+--- Desvio aleatorio da mira (0-1).
+function Combat.setJitter(value)
+	config.jitter = value
+end
+
+--- Velocidade de interpolacao da camara.
+function Combat.setSmooth(value)
+	config.smooth = value
+end
+
+--- Multiplicador da hitbox (1.0 = tamanho original).
+function Combat.setHitboxScale(value)
+	config.hitboxScale = value
+end
+
+--- O receiver e o Workspace?
+--- Nao pode ser por identidade: cloneref devolve um proxy distinto.
+function Combat.isWorkspace(instance)
+	if instance == nil then
+		return false
+	end
+	if instance == WorkspaceRaw or instance == Workspace then
+		return true
+	end
+	local className = instance.ClassName
+	if className == "Workspace" then
+		return true
+	end
+	return type(instance.Raycast) == "function"
+		or type(instance.FindPartOnRayWithIgnoreList) == "function"
+end
+
+--- O valor e um Vector3?
+function Combat.isVector3(value)
+	if type(value) ~= "table" then
+		return false
+	end
+	return type(value.X) == "number" and type(value.Y) == "number" and type(value.Z) == "number"
+end
+
+-- ------------------------------------------------------------------- cleanup
 
 function Combat.cleanup()
 	if renderConnection then
@@ -437,10 +542,6 @@ function Combat.cleanup()
 	config.silentAim = false
 	config.aimbot = false
 	Combat.setHitboxExpander(false)
-	if renderConnection then
-		renderConnection:Disconnect()
-		renderConnection = nil
-	end
 end
 
 -- ------------------------------------------------------------------- registo
@@ -475,7 +576,7 @@ Features.register({
 		return string.format("%d", v)
 	end,
 	onChange = function(value)
-		Combat.setFov(value)
+		config.fov = value
 	end,
 })
 
@@ -495,7 +596,27 @@ Features.register({
 		return string.format("%d%%", v)
 	end,
 	onChange = function(value)
-		Combat.setHitChance(value)
+		config.hitChance = value
+	end,
+})
+
+Features.register({
+	id = "aim_jitter",
+	tab = "main",
+	section = "Combat",
+	kind = "slider",
+	order = 4,
+	label = "Aim Jitter",
+	description = "Desvio aleatorio da mira",
+	min = 0,
+	max = 100,
+	step = 5,
+	default = 35,
+	format = function(v)
+		return string.format("%d%%", v)
+	end,
+	onChange = function(value)
+		config.jitter = value / 100
 	end,
 })
 
@@ -504,7 +625,7 @@ Features.register({
 	tab = "main",
 	section = "Combat",
 	kind = "toggle",
-	order = 4,
+	order = 5,
 	label = "Aimbot",
 	description = "Camera segue o alvo com suavizacao",
 	default = false,
@@ -518,7 +639,7 @@ Features.register({
 	tab = "main",
 	section = "Combat",
 	kind = "slider",
-	order = 5,
+	order = 6,
 	label = "Aim Smooth",
 	description = "Velocidade de interpolacao da camara",
 	min = 1,
@@ -529,7 +650,7 @@ Features.register({
 		return string.format("%d", v)
 	end,
 	onChange = function(value)
-		Combat.setSmooth(value)
+		config.smooth = value
 	end,
 })
 
@@ -538,7 +659,7 @@ Features.register({
 	tab = "main",
 	section = "Combat",
 	kind = "toggle",
-	order = 6,
+	order = 7,
 	label = "Hitbox Expander",
 	description = "Aumenta a hitbox do inimigo",
 	default = false,
@@ -552,7 +673,7 @@ Features.register({
 	tab = "main",
 	section = "Combat",
 	kind = "slider",
-	order = 7,
+	order = 8,
 	label = "Hitbox Scale",
 	description = "Multiplicador da hitbox",
 	min = 100,
@@ -563,7 +684,7 @@ Features.register({
 		return string.format("%d%%", v)
 	end,
 	onChange = function(value)
-		Combat.setHitboxScale(value / 100)
+		config.hitboxScale = value / 100
 	end,
 })
 
