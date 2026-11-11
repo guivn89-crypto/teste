@@ -328,11 +328,23 @@ local Enum = {
 		GothamMedium = enumItem("GothamMedium", 10),
 		GothamBold = enumItem("GothamBold", 11),
 		GothamBlack = enumItem("GothamBlack", 12),
-		GothamSemibold = enumItem("GothamSemibold", 13),
 		AmaticSC = enumItem("AmaticSC", 14),
 		Code = enumItem("Code", 15),
 		CodeBold = enumItem("CodeBold", 16),
 	},
+	-- Roblox actual (2025+): a enum chama-se FontWeight
+	FontWeight = {
+		Thin = enumItem("Thin", 100),
+		ExtraLight = enumItem("ExtraLight", 200),
+		Light = enumItem("Light", 300),
+		Regular = enumItem("Regular", 400),
+		Medium = enumItem("Medium", 500),
+		SemiBold = enumItem("SemiBold", 600),
+		Bold = enumItem("Bold", 700),
+		ExtraBold = enumItem("ExtraBold", 800),
+		Heavy = enumItem("Heavy", 900),
+	},
+	-- Roblox anterior: a enum chamava-se FontFaceWeight
 	FontFaceWeight = {
 		Thin = enumItem("Thin", 1),
 		ExtraLight = enumItem("ExtraLight", 2),
@@ -352,6 +364,16 @@ local Enum = {
 		Scriptable = enumItem("Scriptable", 3),
 	},
 }
+
+-- No Roblox, ler um membro inexistente de uma enum lanca erro:
+--   "FontFaceWeight is not a valid member of Enum"
+-- O mock reproduz esse comportamento, para que o codigo tenha de proteger
+-- os acessos como no motor real.
+setmetatable(Enum, {
+	__index = function(_, key)
+		error(string.format("%s is not a valid member of Enum", tostring(key)), 2)
+	end,
+})
 
 -- ===================== Font =====================
 local Font = {
@@ -381,6 +403,13 @@ local FontFace = {}
 FontFace.__index = FontFace
 function FontFace.new(family, weight)
 	return setmetatable({ Family = family, Weight = weight }, FontFace)
+end
+
+-- Roblox actual (2025+): Font.new(family, weight, style)
+local Font = {}
+Font.__index = Font
+function Font.new(family, weight, style)
+	return setmetatable({ Family = family, Weight = weight, Style = style }, Font)
 end
 
 -- ===================== Instance =====================
@@ -1054,6 +1083,7 @@ function Roblox.install()
 	env.Font = Font
 	env.FontFace = FontFace
 	env.FontFaceWeight = FontFaceWeight
+	env.Font = Font
 	env.TweenInfo = TweenInfo
 	env.TweenService = TweenService
 	env.CFrame = CFrame

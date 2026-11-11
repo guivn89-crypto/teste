@@ -82,6 +82,70 @@ for _, module in ipairs(expectedModules) do
 end
 check("todos os 17 modulos embebidos", embeddedCount == #expectedModules, embeddedCount)
 
+-- tema: o motor pode nao ter nenhuma das enums de peso de fonte.
+-- O Delta (mobile) tem um engine mais antigo: sem Enum.FontWeight, sem
+-- FontFace e sem Font. O tema tem de cair no Enum.Font sem rebentar.
+local themeSource = require("../dist/sources")["src/ui/theme.lua"]
+
+-- cada cenario simula um motor diferente
+local fontScenarios = {
+	{ name = "Roblox actual (FontWeight + Font)" },
+	{
+		name = "Roblox antigo (FontFaceWeight + FontFace)",
+		mutate = function(e)
+			e.Enum.FontWeight = nil
+			e.Font = nil
+		end,
+	},
+	{
+		name = "Delta (sem FontWeight, sem FontFace)",
+		mutate = function(e)
+			e.Enum.FontWeight = nil
+			e.FontFace = nil
+			e.Font = nil
+		end,
+	},
+	{
+		name = "so Enum.Font (sem fonte nova)",
+		mutate = function(e)
+			e.Enum.FontWeight = nil
+			e.FontFace = nil
+			e.Font = nil
+		end,
+	},
+	{
+		name = "sem FontFace mas com Font",
+		mutate = function(e)
+			e.FontFace = nil
+		end,
+	},
+}
+
+for _, scenario in ipairs(fontScenarios) do
+	local scenarioEnv = Roblox.install()
+	if scenario.mutate then
+		scenario.mutate(scenarioEnv)
+	end
+	local themeChunk = loadstring(themeSource, "@src/ui/theme.lua")
+	local themeOk, themeModule = pcall(function()
+		setfenv(themeChunk, scenarioEnv)
+		return themeChunk()
+	end)
+	check("tema carrega: " .. scenario.name, themeOk, themeModule)
+	if themeOk and themeModule then
+		local allOk = true
+		for _, weight in ipairs({ "regular", "medium", "semibold", "bold" }) do
+			local okFont, font = pcall(function()
+				return themeModule.getFont(weight)
+			end)
+			if not okFont or font == nil then
+				allOk = false
+			end
+		end
+		check("todas as fontes resolvem: " .. scenario.name, allOk)
+	end
+end
+
 -- executa o bundle no ambiente do mock
 local chunk = loadstring(bundleSource, "@bundle")
 check("bundle compila", chunk ~= nil)

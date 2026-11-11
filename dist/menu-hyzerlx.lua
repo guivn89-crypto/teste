@@ -320,43 +320,163 @@ Theme.spacing = {
 
 Theme.font = {
 	family = "rbxasset://fonts/families/Inter.json",
-	regular = Enum.FontFaceWeight.Regular,
-	medium = Enum.FontFaceWeight.Medium,
-	semibold = Enum.FontFaceWeight.SemiBold,
-	bold = Enum.FontFaceWeight.Bold,
 }
 
-Theme.fallbackFont = {
-	regular = Enum.Font.Gotham,
-	medium = Enum.Font.GothamMedium,
-	semibold = Enum.Font.GothamSemibold,
-	bold = Enum.Font.GothamBold,
+-- Pesos da fonte, por nome de chave. A resolucao da enum e feita em runtime
+-- porque o nome da enum mudou entre versoes do Roblox e os executors
+-- mobile nem sempre expem a mesma:
+--   - Roblox actual (2025+): Enum.FontWeight + Font.new(family, weight)
+--   - Roblox anterior:        Enum.FontFaceWeight + FontFace.new(family, weight)
+-- Nenhuma das duas e garantida, por isso tentamos ambas e caimos no
+-- Enum.Font, que existe em todas as versoes.
+local FONT_WEIGHTS = {
+	regular = { "Regular", "regular" },
+	medium = { "Medium", "medium" },
+	semibold = { "SemiBold", "semibold" },
+	bold = { "Bold", "bold" },
+}
+
+-- Ordem de tentativa das enums de peso.
+local WEIGHT_ENUMS = { "FontWeight", "FontFaceWeight" }
+
+-- Ordem de tentativa dos construtores de fonte.
+local FONT_CONSTRUCTORS = { "Font", "FontFace" }
+
+-- Fallback final: Enum.Font. GothamSemibold nao existe no Enum.Font do
+-- Roblox (o membro similar e SourceSansSemibold), por isso ha varias
+-- alternativas por peso.
+local FALLBACK_FONTS = {
+	regular = { "Gotham", "SourceSans" },
+	medium = { "GothamMedium", "SourceSans" },
+	semibold = { "SourceSansSemibold", "GothamBold" },
+	bold = { "GothamBold", "GothamBlack" },
 }
 
 local fontCache = {}
 
---- Devolve um FontFace (Inter) com fallback para Enum.Font.
---- Roblox distribuicao antiga nao tem FontFace: nesse caso devolve Enum.Font.
+--- Le um global do ambiente onde o modulo corre.
+--- Os executors injectam Font/FontFace no ambiente do script, nao na tabela
+--- partilhada _G, por isso _G e so o plano B.
+local function scriptGlobal(name)
+	local ok, env = pcall(function()
+		local getfenvFn = rawget(_G, "getfenv") or getfenv
+		if type(getfenvFn) ~= "function" then
+			return nil
+		end
+		return getfenvFn(1)
+	end)
+	if ok and type(env) == "table" then
+		local value = env[name]
+		if value ~= nil then
+			return value
+		end
+	end
+	return rawget(_G, name)
+end
+
+--- Le um membro de uma tabela de enum sem rebentar.
+--- Enums do Roblox lancam erro ao ler um membro inexistente, e executors
+--- mobile podem expor enums parciais.
+local function safeEnumMember(enumTable, member)
+	if enumTable == nil then
+		return nil
+	end
+	local ok, value = pcall(function()
+		return enumTable[member]
+	end)
+	if ok then
+		return value
+	end
+	return nil
+end
+
+--- Devolve a primeira enum de peso disponivel, com os seus membros.
+local function resolveWeightEnum()
+	for _, enumName in ipairs(WEIGHT_ENUMS) do
+		local ok, enumTable = pcall(function()
+			return Enum[enumName]
+		end)
+		if ok and enumTable ~= nil then
+			local members = {}
+			for key, names in pairs(FONT_WEIGHTS) do
+				for _, name in ipairs(names) do
+					local value = safeEnumMember(enumTable, name)
+					if value ~= nil then
+						members[key] = value
+						break
+					end
+				end
+			end
+			if members.regular ~= nil then
+				return members
+			end
+		end
+	end
+	return nil
+end
+
+--- Devolve o Enum.Font correspondente ao peso, ou nil.
+local function resolveFallbackFont(weight)
+	local members = FALLBACK_FONTS[weight] or FALLBACK_FONTS.regular
+	local ok, fontEnum = pcall(function()
+		return Enum.Font
+	end)
+	if not ok or fontEnum == nil then
+		return nil
+	end
+	for _, member in ipairs(members) do
+		local value = safeEnumMember(fontEnum, member)
+		if value ~= nil then
+			return value
+		end
+	end
+	return nil
+end
+
+--- Devolve uma fonte (Inter) com fallback para Enum.Font.
+---
+--- Se o executor nao suportar FontFace/Font, ou a familia Inter nao existir,
+--- devolve o Enum.Font correspondente. Nunca lanca: qualquer erro na
+--- construcao da fonte e apanhado e cai no fallback.
 function Theme.getFont(weight)
 	local key = weight or "regular"
 	if fontCache[key] ~= nil then
 		return fontCache[key]
 	end
+
 	local face = nil
-	if FontFace ~= nil then
-		local ok, made = pcall(function()
-			return FontFace.new(Theme.font.family, Theme.font[key] or Theme.font.regular)
-		end)
-		if ok and made then
-			face = made
+	local weights = resolveWeightEnum()
+	if weights ~= nil and weights[key] ~= nil then
+		for _, constructorName in ipairs(FONT_CONSTRUCTORS) do
+			local ok, made = pcall(function()
+				local constructor = scriptGlobal(constructorName)
+				if constructor == nil then
+					return nil
+				end
+				return constructor.new(Theme.font.family, weights[key])
+			end)
+			if ok and made ~= nil then
+				face = made
+				break
+			end
 		end
 	end
+
 	if face == nil then
-		face = Theme.fallbackFont[key] or Theme.fallbackFont.regular
+		face = resolveFallbackFont(key)
 	end
+
 	fontCache[key] = face
 	return face
 end
+
+--- Membros de Enum.Font por peso (util para compatibilidade).
+Theme.fallbackFont = {
+	regular = resolveFallbackFont("regular"),
+	medium = resolveFallbackFont("medium"),
+	semibold = resolveFallbackFont("semibold"),
+	bold = resolveFallbackFont("bold"),
+}
 
 --- Sequencia de cor para aurora/gradientes do menu.
 function Theme.aurora()

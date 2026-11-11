@@ -162,6 +162,24 @@ Ordem do container da HUD: `gethui()` -> `CoreGui` -> `PlayerGui` -> `CoreScript
 
 Clipboard: `setclipboard()` quando existe, `GuiService:SetClipboard()` como fallback.
 
+### Tipografia
+
+`src/ui/theme.lua` resolve a fonte em runtime, porque o nome da enum de peso
+mudou entre versoes do Roblox e o Delta tem um engine mais antigo:
+
+| Ambiente | Enum de peso | Construtor |
+|---|---|---|
+| Roblox actual (2025+) | `Enum.FontWeight` | `Font.new(family, weight)` |
+| Roblox anterior | `Enum.FontFaceWeight` | `FontFace.new(family, weight)` |
+| Delta (engine antigo) | nenhuma | - |
+
+Ordem de tentativa: `FontWeight` -> `FontFaceWeight` -> `Enum.Font`. Todo o
+acesso a `Enum` dentro do tema e `pcall`-protegido, porque ler um membro
+inexistente de uma enum lanca erro no motor (`X is not a valid member of
+Enum`) e isso rebentava o carregamento do modulo inteiro antes de o fallback
+poder ser alcancado. O `Enum.Font` e a ultima rede: `Gotham`,
+`GothamMedium`, `SourceSansSemibold`, `GothamBold`.
+
 ---
 
 ## Licenca

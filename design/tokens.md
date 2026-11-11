@@ -32,7 +32,20 @@ Gradientes:
 
 ## Tipografia
 
-Familia: `rbxasset://fonts/families/Inter.json` via `FontFace`. Fallback automatico para `Enum.Font.Gotham*` quando `FontFace` nao existe (versoes antigas do Roblox).
+Familia: `rbxasset://fonts/families/Inter.json` via `Font`/`FontFace`.
+
+A resolucao e feita em runtime porque o nome da enum de peso mudou entre
+versoes do Roblox e os executors mobile nao expoem sempre a mesma:
+
+| Ambiente | Enum de peso | Construtor |
+|---|---|---|
+| Roblox actual (2025+) | `Enum.FontWeight` | `Font.new(family, weight)` |
+| Roblox anterior | `Enum.FontFaceWeight` | `FontFace.new(family, weight)` |
+| Delta (engine antigo) | nenhuma | - |
+
+O tema tenta `FontWeight` -> `FontFaceWeight` -> `Enum.Font` e nunca lanca:
+qualquer erro na construcao da fonte e apanhado e cai no `Enum.Font`
+correspondente (`Gotham`, `GothamMedium`, `SourceSansSemibold`, `GothamBold`).
 
 | Peso | Token | Uso |
 |---|---|---|
