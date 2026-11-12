@@ -1,6 +1,6 @@
 {
   "artifact": "nexus",
   "obfuscated": true,
-  "source_sha256": "c48d98898ac4b58d253f0b4012e54cfa5af73126ecaddf41a82ed73d123acbd0",
-  "bundle_sha256": "5614748e3deb234bdc89c9b76d096a9443031d40378ad52cab0511021b28fca8"
+  "source_sha256": "0bbe6e9a329865d05648a5ed14db349dbe544581d23be1624399741031c1f413",
+  "bundle_sha256": "54ebc6ebbd563bcfdbb383893851330a8c974d17da7b40774e39600068db9970"
 }

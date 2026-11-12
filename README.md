@@ -20,8 +20,7 @@ juntas. Sem `require`, sem filesystem, sem HTTP: cola-se e executa-se.
 | 3 | **Sanitizacao do ambiente** | O `getfenv` e reescrito: o jogo recebe sempre um ambiente limpo. No **nivel 2** (e acima) o ambiente e ainda mais fechado - nao delega no ambiente real, para que uma enumeracao de globals nao revele nada. As APIs do executor (`gethui`, `hookfunction`, `newcclosure`, `cloneref`, ...) devolvem `nil` ao jogo |
 | 4 | **Bloqueio de remotes** | `FireServer` / `InvokeServer` em remotes cujo nome corresponde a report, log, ban, kick, flag, violacao, **detect**, `AC_Report`, ... devolvem `nil` |
 | 5 | **Desconexao de conexoes** | `getconnections()` + `debug.info`: as ligacoes cujo chunk e um script de anti-cheat sao desligadas. As ligacoes do proprio menu nunca sao tocadas |
-| 6 | **Destruicao do lab** | A cacada e por nome: o `FustAcLab` (e variantes como `FustAcLabState`, `AcLab`) e destruido no Workspace, ReplicatedStorage e PlayerGui, com um orcamento para nao travar o cliente |
-| 7 | **Anti-kick** | `hookfunction` sobre o `Kick` do `LocalPlayer` **e** interceptacao no `__namecall` |
+| 6 | **Anti-kick** | `hookfunction` sobre o `Kick` do `LocalPlayer` **e** interceptacao no `__namecall` |
 
 ### UI / UX
 
@@ -44,6 +43,45 @@ ambiente).
 Ha um **teste de lint** que garante esta regra: se alguem meter uma local
 no corpo do hook, o teste falha (`tools/test_nexus.lua`, seccao 17).
 
+### Interface definitiva (Project Delta)
+
+O menu foi refeito do zero para o Project Delta. As regras:
+
+- **Limpeza total** - nenhum resquicio do Fust Survival (FustAcLab, sd, ...).
+  O nucleo de proteccao que fica e o **anti-kick** e o **bloqueio de
+  remotes**.
+- **Cada aba tem um `ScrollingFrame`** - e obrigatorio: no ecra do
+  telemóvel os botoes tem de rolar.
+- **Sem logica pesada** - os toggles e os sliders escrevem na tabela
+  `Settings`; a matematica fica nos marcadores `-- [LOGICA ... AQUI]`.
+- **Por plataforma** - no telemóvel ha um **FOV Circle fixo no centro**;
+  no PC aparece a aba **Keys**.
+
+| Aba | Seccoes |
+|---|---|
+| **Combat** | Aimbot (Smooth, Smoothness, FOV, Team Check, Target Selection, Prediction, Auto Shoot, Sticky Aim) - Silent Aim (Toggle, FOV, Cor do FOV) - Gun Mods (No Recoil, No Spread, No Bullet Drop, No Drag, Instant ADS, Zoom) |
+| **Visuals** | Player ESP (Box, Name, Distance, Health, Skeleton, Chams, Tracer, Viewline, Weapon ESP) - NPC ESP - Object ESP (Loot, Crate, Extraction) - Environment (Fullbright, No Fog, Time Changer, No Grass) - Custom Crosshair |
+| **World** | Player (WalkSpeed, JumpPower, Anti-AFK) - Utility (Cheater/Mod Detector, Boss Info, Off-screen Arrows) - Config (Save, Load, Unload, UI Scale) - Protection (Anti-Kick, Block Report) |
+| **Keys** (so PC) | Aimbot Key, ESP Key, Silent Aim Key, Menu Key |
+
+O **watermark** (`NexusHub | Project Delta`) fica no canto superior
+esquerdo, pequeno e semitransparente, para identificar o script sem
+tapar a visao.
+
+A tabela `Settings` tem todas as preferencias (as variaveis ficam num
+global do ambiente do script, que o jogo nao alcanca):
+
+```lua
+Settings.aimbot_smooth = true
+Settings.aimbot_smoothness = 8
+Settings.aimbot_fov = 120
+Settings.aimbot_target = "Nearest"  -- "Nearest" | "Lowest Health"
+Settings.silent_aim_color = Color3.fromRGB(34, 197, 94)
+Settings.zoom = 1
+Settings.walk_speed = 16
+-- ...
+```
+
 ### Notas de implementacao
 
 - **Nunca `rawget` sobre Instances.** No Delta rebenta o cliente
@@ -65,10 +103,11 @@ no corpo do hook, o teste falha (`tools/test_nexus.lua`, seccao 17).
 
 ```bash
 bash tools/build.sh
-luau tools/test_nexus.lua   # 74 checks: UI, hook manual + newcclosure, scans,
-                            # report (AC_Report/Ban/Detect), anti-kick, spoof de
-                            # WalkSpeed, validacao (IsValid), getfenv nivel 2,
-                            # destruicao do FustAcLab, tema verde, arraste, escala,
+luau tools/test_nexus.lua   # 106 checks: interface definitiva (abas, seccoes,
+                            # ScrollingFrame, Settings, dropdown/cor/keybind, FOV
+                            # Circle, watermark, mobile vs PC), hook manual +
+                            # newcclosure, scans, report, anti-kick, spoof, getfenv
+                            # nivel 2, limpeza do Fust, tema verde, arraste,
                             # regressoes e lint do newcclosure
 ```
 
@@ -191,7 +230,7 @@ Menu-hyzerlx/
 │   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
 │   ├── test.lua                  teste dos modulos (183 checks)
 │   ├── test_bundle.lua           teste do bundle (50 checks)
-│   ├── test_nexus.lua            teste do nexus_final.lua (74 checks)
+│   ├── test_nexus.lua            teste do nexus_final.lua (106 checks)
 │   └── test_nexus_bundle.lua     teste do bundle do nexus (42 checks)
 └── dist/
     ├── menu-hyzerlx.lua          bundle ofuscado, pronto a colar
@@ -243,7 +282,7 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 bash tools/build.sh
 luau tools/test.lua          # 183 checks: enums, modulos, boot, abas, features, bypass, regressoes
 luau tools/test_bundle.lua   # 50 checks: bundle ofuscado corre e nao expoe strings
-luau tools/test_nexus.lua    # 74 checks: NexusHub (nexus_final.lua) headless
+luau tools/test_nexus.lua    # 106 checks: NexusHub (nexus_final.lua) headless
 luau tools/test_nexus_bundle.lua # 42 checks: bundle do NexusHub ofuscado
 ```
 

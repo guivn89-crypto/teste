@@ -122,6 +122,19 @@ local function countByName(root, name)
 	return count
 end
 
+local function findByName(root, name)
+	for _, child in ipairs(root.Children) do
+		if child.Name == name then
+			return child
+		end
+		local nested = findByName(child, name)
+		if nested ~= nil then
+			return nested
+		end
+	end
+	return nil
+end
+
 local function findByClass(root, className)
 	for _, child in ipairs(root.Children) do
 		if child.ClassName == className then
@@ -135,7 +148,8 @@ local function findByClass(root, className)
 	return nil
 end
 
-check("4 botoes de aba", menu ~= nil and countByClass(menu.tabList, "TextButton") == 4,
+-- no telemóvel (Delta) sao 3 abas: a de keybinds é so do PC
+check("3 botoes de aba (mobile)", menu ~= nil and countByClass(menu.tabList, "TextButton") == 3,
 	menu and countByClass(menu.tabList, "TextButton"))
 check("abas usam UIListLayout", menu ~= nil and findByClass(menu.tabList, "UIListLayout") ~= nil)
 check("abas usam UIPadding", menu ~= nil and findByClass(menu.tabList, "UIPadding") ~= nil)
@@ -148,7 +162,142 @@ check("aba Combat tem widgets", widgetCount >= 8, widgetCount)
 
 local miscBody = menu.pageBody("misc")
 local protectionWidgets = countByName(miscBody, "Toggle")
-check("aba Misc tem proteccao", protectionWidgets >= 6, protectionWidgets)
+check("aba World tem proteccao (anti-kick + block report)", protectionWidgets >= 2, protectionWidgets)
+
+-- --------------------------------------------------------------------
+-- 1b) a interface definitiva
+-- --------------------------------------------------------------------
+
+-- cada aba tem de ter um ScrollingFrame (para os botoes rolarem no
+-- ecra do telemóvel)
+local tabIds = { "combat", "visuals", "misc" }
+local allHaveScroll = true
+for _, tabId in ipairs(tabIds) do
+	local page = menu.pageBody(tabId)
+	local parent = page and page.Parent
+	if parent == nil or parent.ClassName ~= "ScrollingFrame" then
+		allHaveScroll = false
+	end
+end
+check("cada aba tem um ScrollingFrame", allHaveScroll)
+
+-- as secoes pedidas existem
+local expectedSections = {
+	combat = { "Aimbot", "Silent Aim", "Gun Mods" },
+	visuals = { "Player ESP", "NPC ESP", "Object ESP", "Environment", "Custom Crosshair" },
+	misc = { "Player", "Utility", "Config", "Protection" },
+}
+for tabId, sections in pairs(expectedSections) do
+	for _, sectionName in ipairs(sections) do
+		local body = menu.pageBody(tabId)
+		local found = false
+		local function walk(node)
+			for _, child in ipairs(node.Children) do
+				if child.ClassName == "TextLabel" and child.Text == string.upper(sectionName) then
+					found = true
+				end
+				walk(child)
+			end
+		end
+		walk(body)
+		check("seccao '" .. sectionName .. "' existe em " .. tabId, found)
+	end
+end
+
+-- os widgets novos (dropdown, cor, keybind) existem
+local combatBody = menu.pageBody("combat")
+check("a aba Combat tem um Dropdown", countByName(combatBody, "Dropdown") >= 1)
+check("a aba Combat tem um seletor de cor", countByName(combatBody, "Color") >= 1)
+
+-- o widget de cor tem de funcionar mesmo: o callback do palette nao
+-- pode usar uma global (foi um bug: o "api" era declarado depois do
+-- loop que o usava)
+local colorRow = findByName(combatBody, "Color")
+check("o widget de cor existe", colorRow ~= nil)
+if colorRow ~= nil then
+	local swatch = findByName(colorRow, "Swatch")
+	check("o widget de cor tem swatch", swatch ~= nil)
+	local palette = findByName(colorRow, "Palette")
+	check("o widget de cor tem paleta", palette ~= nil)
+	if swatch ~= nil and palette ~= nil then
+		local signal = swatch._signals and swatch._signals.MouseButton1Click
+		check("o swatch tem o sinal de clique", signal ~= nil)
+		if signal ~= nil then
+			signal:fire()
+			check("a paleta abre ao clicar", palette.Visible == true)
+
+			-- escolher a primeira cor da paleta muda as Settings
+			local itemSignal = nil
+			for _, child in ipairs(palette.Children) do
+				local signals = child._signals
+				if signals and signals.MouseButton1Click then
+					itemSignal = signals.MouseButton1Click
+					break
+				end
+			end
+			check("a paleta tem itens", itemSignal ~= nil)
+			if itemSignal ~= nil then
+				local settingsTable = rawget(env, "Settings")
+				local before = settingsTable and settingsTable.silent_aim_color
+				local ok, err = pcall(function()
+					itemSignal:fire()
+				end)
+				check("escolher uma cor nao rebenta", ok, err)
+				check("escolher uma cor muda as Settings",
+					settingsTable ~= nil and settingsTable.silent_aim_color ~= before,
+					before)
+			end
+		end
+	end
+end
+
+-- a tabela Settings tem as variaveis do menu
+local settings = rawget(env, "Settings")
+check("a tabela Settings existe", type(settings) == "table")
+if type(settings) == "table" then
+	local wanted = {
+		"aimbot_smooth", "aimbot_smoothness", "aimbot_fov", "aimbot_team_check",
+		"aimbot_target", "aimbot_prediction", "aimbot_auto_shoot", "aimbot_sticky",
+		"silent_aim", "silent_aim_fov", "silent_aim_color",
+		"no_recoil", "no_spread", "no_bullet_drop", "no_drag", "instant_ads", "zoom",
+		"esp_box", "esp_name", "esp_distance", "esp_health", "esp_skeleton",
+		"esp_chams", "esp_tracer", "esp_viewline", "esp_weapon", "esp_npc",
+		"esp_loot", "esp_crate", "esp_extraction",
+		"fullbright", "no_fog", "time_changer", "no_grass",
+		"custom_crosshair", "crosshair_rainbow",
+		"walk_speed", "jump_power", "anti_afk",
+		"mod_detector", "boss_info", "off_screen_arrows",
+	}
+	local missing = {}
+	for _, name in ipairs(wanted) do
+		if settings[name] == nil then
+			missing[#missing + 1] = name
+		end
+	end
+	check("Settings tem todas as variaveis", #missing == 0, table.concat(missing, ", "))
+	check("Settings.aimbot_target e uma das opcoes",
+		settings.aimbot_target == "Nearest" or settings.aimbot_target == "Lowest Health",
+		settings.aimbot_target)
+end
+
+-- o FOV Circle fixo no centro (so no telemóvel)
+check("o FOV Circle existe no mobile", menu.fovCircle ~= nil)
+if menu.fovCircle ~= nil then
+	check("o FOV Circle esta no centro",
+		math.abs(menu.fovCircle.AnchorPoint.X - 0.5) < 0.01
+		and math.abs(menu.fovCircle.AnchorPoint.Y - 0.5) < 0.01)
+	check("o FOV Circle e circular",
+		menu.fovCircle.Size.X.Offset == menu.fovCircle.Size.Y.Offset,
+		menu.fovCircle.Size.X.Offset .. "x" .. menu.fovCircle.Size.Y.Offset)
+end
+
+-- a watermark
+check("a watermark existe", menu.watermark ~= nil)
+if menu.watermark ~= nil then
+	check("a watermark diz NexusHub | Project Delta",
+		menu.watermark.Text == "NexusHub | Project Delta", menu.watermark.Text)
+	check("a watermark esta no canto superior", menu.watermark.Position.Y.Offset <= 20)
+end
 
 -- --------------------------------------------------------------------
 -- 2) hook de __namecall
@@ -475,26 +624,27 @@ innocentRemote:FireServer("x")
 check("remote inocente passou", (innocentRemote.fireCount or 0) == 1)
 
 -- --------------------------------------------------------------------
--- 15) DESTRUICAO DO LAB: o FustAcLab e caçado e destruido
+-- 15) LIMPEZA: nenhum residuo do Fust Survival
+--
+-- O NexusHub nao pode ter nada do Fust Survival: nem o lab, nem as
+-- features de destroy, nem as referencias no fonte.
 -- --------------------------------------------------------------------
 
-local workspaceService = env.game:GetService("Workspace")
-local lab = Instance.new("Folder")
-lab.Name = "FustAcLab"
-lab.Parent = workspaceService
-local labState = Instance.new("Folder")
-labState.Name = "FustAcLabState"
-labState.Parent = workspaceService
-local innocent = Instance.new("Folder")
-innocent.Name = "GameAssets"
-innocent.Parent = workspaceService
+check("nao existe destroyAcLab", stealth.destroyAcLab == nil)
+check("nao existe a feature do lab", stealth.destroyLab == nil)
 
-local destroyed = stealth.destroyAcLab()
-check("o FustAcLab foi destruido", lab.Parent == nil, lab.Parent)
-check("o FustAcLabState tambem", labState.Parent == nil, labState.Parent)
-check("o que nao e lab ficou intacto", innocent.Parent ~= nil)
-check("o relatorio conta os labs destruidos", stealth.report.lab == 2, stealth.report.lab)
-check("destroyAcLab devolve a contagem", destroyed == 2, destroyed)
+local fustSource = require("../dist/nexus_sources")
+check("o fonte nao menciona FustAcLab",
+	string.find(fustSource, "FustAcLab", 1, true) == nil)
+check("o fonte nao menciona destroyAcLab",
+	string.find(fustSource, "destroyAcLab", 1, true) == nil)
+check("o fonte nao menciona Fust Survival",
+	string.find(fustSource, "Fust Survival", 1, true) == nil)
+
+-- o nucleo seguro continua la: anti-kick e bloqueio de remotes
+check("o anti-kick continua instalado", stealth.report.antiKick == true
+	or stealth.antiKick == false)
+check("o bloqueio de remotes continua activo", stealth.blockReports == true)
 
 -- --------------------------------------------------------------------
 -- 16) TEMA VERDE NEON
@@ -597,6 +747,42 @@ if indexBody ~= nil then
 	end
 	check("o corpo do __index nao usa locals (newcclosure)", #used == 0,
 		table.concat(used, ", "))
+end
+
+-- --------------------------------------------------------------------
+-- 18) PLATAFORMA: no PC ha aba de keybinds
+--
+-- O boot e feito de novo num ambiente limpo, com a plataforma "pc".
+-- --------------------------------------------------------------------
+
+local pcEnv = Roblox.install()
+pcEnv.__mock.setPlatform("pc")
+
+local pcChunk = loadstring(require("../dist/nexus_sources"), "@nexus-pc")
+setfenv(pcChunk, pcEnv)
+local pcOk, pcInstance = pcall(function()
+	return pcChunk()
+end)
+
+check("o menu arranca no PC", pcOk, pcInstance)
+if pcOk and type(pcInstance) == "table" then
+	local pcMenu = pcInstance.menu
+	check("no PC ha 4 abas", countByClass(pcMenu.tabList, "TextButton") == 4,
+		countByClass(pcMenu.tabList, "TextButton"))
+
+	local hasKeys = false
+	for id in pairs(pcMenu.tabButtons) do
+		if id == "keybinds" then
+			hasKeys = true
+		end
+	end
+	check("a aba Keys existe no PC", hasKeys)
+
+	local keysBody = pcMenu.pageBody("keybinds")
+	check("a aba Keys tem widgets de atalho", countByName(keysBody, "Keybind") >= 4,
+		countByName(keysBody, "Keybind"))
+	check("no PC nao ha FOV Circle", pcMenu.fovCircle == nil)
+	check("no PC a watermark existe", pcMenu.watermark ~= nil)
 end
 
 -- --------------------------------------------------------------------

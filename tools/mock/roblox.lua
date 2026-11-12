@@ -1694,6 +1694,17 @@ function Roblox.install()
 	end
 	env.__mock = {
 		pump = taskMock.pump,
+		-- A plataforma pode ser mudada antes do boot: "mobile" (Delta, o
+		-- alvo principal) ou "pc". O menu decide as abas a partir disso.
+		setPlatform = function(platform)
+			if platform == "pc" then
+				UserInputService.TouchEnabled = false
+				UserInputService.MouseEnabled = true
+			else
+				UserInputService.TouchEnabled = true
+				UserInputService.MouseEnabled = false
+			end
+		end,
 		clock = taskMock.clock,
 		drawings = createdDrawings,
 		checkcallerValue = false,

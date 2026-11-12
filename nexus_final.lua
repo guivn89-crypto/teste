@@ -651,6 +651,11 @@ function Icons.draw(parent, name, color, size)
 		L(9, 0.6, 18, c, 1.4, 45)
 		L(9, 0.6, 18, c, 1.4, 90)
 		L(9, 0.6, 18, c, 1.4, 135)
+	elseif name == "globe" then
+		RG(2.5, 2.5, 13, c, 1.4)
+		RG(6.2, 2.5, 5.6, c, 1.2)
+		L(9, 2.5, 13, c, 1.2, 0)
+		L(9, 2.5, 13, c, 1.2, 90)
 	else
 		R(2, 2, 14, 14, c, 0, 3)
 	end
@@ -783,7 +788,6 @@ Stealth.protectGlobals = true
 Stealth.antiKick = true
 Stealth.disableConnections = true
 Stealth.validationSpoof = true
-Stealth.destroyLab = true
 
 Stealth.hookMethod = "none" -- "manual" | "hookmetamethod" | "none"
 Stealth.hooked = false
@@ -794,7 +798,6 @@ Stealth.report = {
 	antiKick = false,
 	connections = 0,
 	validation = false,
-	lab = 0,
 }
 
 -- tabelas fracas: as entradas desaparecem quando a instance morre
@@ -1812,118 +1815,6 @@ function Stealth.disableAntiCheatConnections()
 	return disconnected
 end
 
--- --------------------------------------------------------------- lab do AC
-
--- O "FustAcLab" e o laboratorio do anti-cheat: uma instance (pode ser um
--- Folder, um ScreenGui ou um ModuleScript) onde o AC guarda o estado das
--- suas verificacoes. Enquanto existir, o anti-cheat pode reler o que
--- anotou sobre nos.
---
--- A cacada e por nome: o nome exato e as variantes que costumam
--- aparecer (com sufixos, em versoes diferentes do AC).
-local LAB_NAMES = {
-	"fustaclab",
-	"fust_ac_lab",
-	"aclab",
-	"ac_lab",
-	"anticheatlab",
-	"anti_cheat_lab",
-}
-
-local function isLabName(name)
-	if type(name) ~= "string" then
-		return false
-	end
-	local lowered = lowerName(name)
-	if lowered == nil then
-		return false
-	end
-	for _, token in ipairs(LAB_NAMES) do
-		if lowered == token then
-			return true
-		end
-		-- variante com sufixo: "FustAcLab_1", "FustAcLabState", ...
-		if string.sub(lowered, 1, #token) == token then
-			return true
-		end
-	end
-	return false
-end
-
---- Caça e destroi o laboratorio do anti-cheat.
----
---- Percorre o jogo (com um orcamento, para nao travar o cliente se o
---- jogo for enorme) e destroi tudo o que tenha o nome do lab.
----
---- @return number quantos objectos foram destruidos
-function Stealth.destroyAcLab()
-	if not Stealth.destroyLab then
-		return 0
-	end
-
-	local budget = 4000
-	local destroyed = 0
-
-	local function hunt(root)
-		if root == nil or budget <= 0 then
-			return
-		end
-		local ok, children = pcall(function()
-			return root:GetChildren()
-		end)
-		if not ok or type(children) ~= "table" then
-			return
-		end
-		for _, child in ipairs(children) do
-			if budget <= 0 then
-				return
-			end
-			budget = budget - 1
-			local name = safeProp(child, "Name")
-			if isLabName(name) then
-				local gone = pcall(function()
-					child:Destroy()
-				end)
-				if gone then
-					destroyed = destroyed + 1
-				end
-			else
-				hunt(child)
-			end
-		end
-	end
-
-	-- onde o lab pode estar
-	local roots = {}
-	local gameRef = game
-	if gameRef ~= nil then
-		roots[#roots + 1] = gameRef
-	end
-	local workspaceRef = getService("Workspace")
-	if workspaceRef ~= nil then
-		roots[#roots + 1] = workspaceRef
-	end
-	local replicated = getService("ReplicatedStorage")
-	if replicated ~= nil then
-		roots[#roots + 1] = replicated
-	end
-	local players = Players
-	if players ~= nil then
-		local localPlayer = safeProp(players, "LocalPlayer")
-		local playerGui = localPlayer and safeProp(localPlayer, "PlayerGui")
-		if playerGui ~= nil then
-			roots[#roots + 1] = playerGui
-		end
-	end
-
-	for _, root in ipairs(roots) do
-		hunt(root)
-	end
-
-	Stealth.report.lab = destroyed
-	return destroyed
-end
-
 -- =====================================================================
 -- 6. COMPATIBILIDADE DE UI (gethui -> CoreGui -> PlayerGui)
 -- =====================================================================
@@ -2410,6 +2301,370 @@ function Widgets.section(parent, title, subtitle)
 	end
 
 	return holder
+end
+
+-- --------------------------------------------------------------- dropdown
+--
+-- Lista suspensa simples: o botao abre um painel com as opcoes.
+function Widgets.dropdown(parent, opts)
+	opts = opts or {}
+	local options = opts.options or {}
+	local value = opts.default or options[1]
+
+	local row = Instance.new("Frame")
+	row.Name = "Dropdown"
+	row.Size = UDim2.new(1, 0, 0, opts.height or Theme.metrics.rowH)
+	row.BackgroundTransparency = 1
+	row.Parent = parent
+
+	local title = Widgets.text(row, opts.label or "", 13.5, Theme.colors.text, "medium")
+	title.Size = UDim2.new(1, -130, 0, 20)
+
+	local desc = Widgets.text(row, opts.description or "", 11, Theme.colors.textDim, "regular")
+	desc.Size = UDim2.new(1, -130, 0, 16)
+	desc.Position = UDim2.fromOffset(0, 18)
+	desc.Visible = opts.description ~= nil
+
+	local field = Instance.new("TextButton")
+	field.Name = "Field"
+	field.AutoButtonColor = false
+	field.Text = ""
+	field.Size = UDim2.fromOffset(118, 26)
+	field.Position = UDim2.new(1, -118, 0, 0)
+	field.BackgroundColor3 = Theme.colors.glassLight
+	field.BackgroundTransparency = 0.2
+	field.BorderSizePixel = 0
+	field.Parent = row
+	round(field, Theme.metrics.radiusSm)
+	stroke(field, Theme.colors.glassStroke, 1, 0.5)
+
+	local valueLabel = Widgets.text(field, tostring(value), 12, Theme.colors.text, "medium",
+		Enum.TextXAlignment.Center)
+	valueLabel.Size = UDim2.new(1, -12, 1, 0)
+	valueLabel.Position = UDim2.fromOffset(6, 0)
+
+	local menu = Instance.new("Frame")
+	menu.Name = "Menu"
+	menu.Size = UDim2.fromOffset(118, 0)
+	menu.BackgroundColor3 = Theme.colors.panel
+	menu.BackgroundTransparency = 0.05
+	menu.BorderSizePixel = 0
+	menu.Visible = false
+	menu.ZIndex = 20
+	menu.Parent = row
+	round(menu, Theme.metrics.radiusSm)
+	stroke(menu, Theme.colors.accent, 1, 0.35)
+
+	local menuLayout = Instance.new("UIListLayout")
+	menuLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	menuLayout.Padding = UDim.new(0, 2)
+	menuLayout.Parent = menu
+
+	local menuPad = Instance.new("UIPadding")
+	menuPad.PaddingTop = UDim.new(0, 4)
+	menuPad.PaddingBottom = UDim.new(0, 4)
+	menuPad.PaddingLeft = UDim.new(0, 4)
+	menuPad.PaddingRight = UDim.new(0, 4)
+	menuPad.Parent = menu
+
+	local api = { frame = row, field = field }
+
+	local function setValue(v, silent)
+		value = v
+		valueLabel.Text = tostring(v)
+		if not silent and opts.onChange then
+			opts.onChange(v)
+		end
+	end
+
+	local function closeMenu()
+		menu.Visible = false
+	end
+
+	for index, option in ipairs(options) do
+		local item = Instance.new("TextButton")
+		item.Name = tostring(option)
+		item.AutoButtonColor = false
+		item.Text = ""
+		item.Size = UDim2.new(1, 0, 0, 26)
+		item.LayoutOrder = index
+		item.BackgroundColor3 = Theme.colors.glassLight
+		item.BackgroundTransparency = 0.6
+		item.BorderSizePixel = 0
+		item.ZIndex = 21
+		item.Parent = menu
+		round(item, 4)
+
+		local itemLabel = Widgets.text(item, tostring(option), 12, Theme.colors.textDim, "medium")
+		itemLabel.Size = UDim2.new(1, -10, 1, 0)
+		itemLabel.Position = UDim2.fromOffset(6, 0)
+		itemLabel.ZIndex = 21
+
+		item.MouseButton1Click:Connect(function()
+			setValue(option)
+			closeMenu()
+		end)
+	end
+
+	field.MouseButton1Click:Connect(function()
+		menu.Visible = not menu.Visible
+		if menu.Visible then
+			-- o menu cresce para baixo, dentro da janela
+			local rows = #options
+			menu.Size = UDim2.fromOffset(118, rows * 26 + 10)
+			local below = row.Position.Y.Offset + (opts.height or Theme.metrics.rowH)
+			local space = Theme.metrics.windowH - below
+			if space < rows * 26 + 10 then
+				menu.Position = UDim2.fromOffset(0, -((rows * 26 + 10) + 4))
+			else
+				menu.Position = UDim2.fromOffset(0, 0)
+			end
+		end
+	end)
+
+	api.setValue = setValue
+	api.closeMenu = closeMenu
+	setValue(value, true)
+	return api
+end
+
+-- --------------------------------------------------------------- cor
+--
+-- Um quadrado com a cor actual; clicar abre uma paleta de cores
+-- prontas (e nao um color picker completo: no telemóvel seria
+--inutil).
+local COLOR_PRESETS = {
+	{ name = "Neon", color = Color3.fromRGB(34, 197, 94) },
+	{ name = "Verde", color = Color3.fromRGB(74, 222, 128) },
+	{ name = "Lima", color = Color3.fromRGB(163, 230, 53) },
+	{ name = "Amarelo", color = Color3.fromRGB(250, 204, 21) },
+	{ name = "Laranja", color = Color3.fromRGB(251, 146, 60) },
+	{ name = "Vermelho", color = Color3.fromRGB(239, 68, 68) },
+	{ name = "Rosa", color = Color3.fromRGB(236, 72, 153) },
+	{ name = "Roxo", color = Color3.fromRGB(168, 85, 247) },
+	{ name = "Azul", color = Color3.fromRGB(56, 189, 248) },
+	{ name = "Branco", color = Color3.fromRGB(240, 245, 240) },
+}
+
+function Widgets.color(parent, opts)
+	opts = opts or {}
+	local value = opts.default or Theme.colors.accent
+
+	local row = Instance.new("Frame")
+	row.Name = "Color"
+	row.Size = UDim2.new(1, 0, 0, opts.height or Theme.metrics.rowH)
+	row.BackgroundTransparency = 1
+	row.Parent = parent
+
+	local title = Widgets.text(row, opts.label or "", 13.5, Theme.colors.text, "medium")
+	title.Size = UDim2.new(1, -120, 0, 20)
+
+	local desc = Widgets.text(row, opts.description or "", 11, Theme.colors.textDim, "regular")
+	desc.Size = UDim2.new(1, -120, 0, 16)
+	desc.Position = UDim2.fromOffset(0, 18)
+	desc.Visible = opts.description ~= nil
+
+	local swatch = Instance.new("TextButton")
+	swatch.Name = "Swatch"
+	swatch.AutoButtonColor = false
+	swatch.Text = ""
+	swatch.Size = UDim2.fromOffset(44, 26)
+	swatch.Position = UDim2.new(1, -44, 0, 0)
+	swatch.BackgroundColor3 = value
+	swatch.BackgroundTransparency = 0.1
+	swatch.BorderSizePixel = 0
+	swatch.Parent = row
+	round(swatch, Theme.metrics.radiusSm)
+	stroke(swatch, Theme.colors.glassStroke, 1, 0.5)
+
+	local palette = Instance.new("Frame")
+	palette.Name = "Palette"
+	palette.Size = UDim2.fromOffset(120, 0)
+	palette.BackgroundColor3 = Theme.colors.panel
+	palette.BackgroundTransparency = 0.05
+	palette.BorderSizePixel = 0
+	palette.Visible = false
+	palette.ZIndex = 20
+	palette.Parent = row
+	round(palette, Theme.metrics.radiusSm)
+	stroke(palette, Theme.colors.accent, 1, 0.35)
+
+	local paletteLayout = Instance.new("UIListLayout")
+	paletteLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	paletteLayout.Padding = UDim.new(0, 3)
+	paletteLayout.Parent = palette
+
+	-- declarado antes do loop: os callbacks do palette usam-no
+	local api = { frame = row, swatch = swatch }
+
+	for index, preset in ipairs(COLOR_PRESETS) do
+		local item = Instance.new("TextButton")
+		item.Name = preset.name
+		item.AutoButtonColor = false
+		item.Text = ""
+		item.Size = UDim2.new(1, 0, 0, 24)
+		item.LayoutOrder = index
+		item.BackgroundColor3 = preset.color
+		item.BackgroundTransparency = 0.15
+		item.BorderSizePixel = 0
+		item.ZIndex = 21
+		item.Parent = palette
+		round(item, 5)
+
+		local itemLabel = Widgets.text(item, preset.name, 11, Theme.colors.bgDeep, "semibold")
+		itemLabel.Size = UDim2.new(1, -8, 1, 0)
+		itemLabel.Position = UDim2.fromOffset(6, 0)
+		itemLabel.ZIndex = 21
+
+		item.MouseButton1Click:Connect(function()
+			api.setValue(preset.color)
+			palette.Visible = false
+		end)
+	end
+
+	function api.setValue(v, silent)
+		value = v
+		swatch.BackgroundColor3 = v
+		if not silent and opts.onChange then
+			opts.onChange(v)
+		end
+	end
+
+	swatch.MouseButton1Click:Connect(function()
+		palette.Visible = not palette.Visible
+		if palette.Visible then
+			local rows = #COLOR_PRESETS
+			palette.Size = UDim2.fromOffset(120, rows * 24 + 8)
+			local below = row.Position.Y.Offset + (opts.height or Theme.metrics.rowH)
+			local space = Theme.metrics.windowH - below
+			if space < rows * 24 + 8 then
+				palette.Position = UDim2.fromOffset(0, -((rows * 24 + 8) + 4))
+			else
+				palette.Position = UDim2.fromOffset(0, 0)
+			end
+		end
+	end)
+
+	api.setValue(value, true)
+	return api
+end
+
+-- --------------------------------------------------------------- keybind
+--
+-- Botao que fica a espera da proxima tecla. So faz sentido no PC.
+local KEY_NAMES = {
+	MouseButton1 = "Mouse1",
+	MouseButton2 = "Mouse2",
+	MouseButton3 = "Mouse3",
+	MouseButton4 = "Mouse4",
+	MouseButton5 = "Mouse5",
+	Backspace = "Backspace",
+	Tab = "Tab",
+	Enter = "Enter",
+	Escape = "Esc",
+	Space = "Space",
+	Up = "Up",
+	Down = "Down",
+	Left = "Left",
+	Right = "Right",
+	Shift = "Shift",
+	Control = "Ctrl",
+	Alt = "Alt",
+}
+
+function Widgets.keybind(parent, opts)
+	opts = opts or {}
+	local value = opts.default or "None"
+	local listening = false
+
+	local row = Instance.new("Frame")
+	row.Name = "Keybind"
+	row.Size = UDim2.new(1, 0, 0, opts.height or Theme.metrics.rowH)
+	row.BackgroundTransparency = 1
+	row.Parent = parent
+
+	local title = Widgets.text(row, opts.label or "", 13.5, Theme.colors.text, "medium")
+	title.Size = UDim2.new(1, -120, 0, 20)
+
+	local desc = Widgets.text(row, opts.description or "", 11, Theme.colors.textDim, "regular")
+	desc.Size = UDim2.new(1, -120, 0, 16)
+	desc.Position = UDim2.fromOffset(0, 18)
+	desc.Visible = opts.description ~= nil
+
+	local field = Instance.new("TextButton")
+	field.Name = "Field"
+	field.AutoButtonColor = false
+	field.Text = ""
+	field.Size = UDim2.fromOffset(108, 26)
+	field.Position = UDim2.new(1, -108, 0, 0)
+	field.BackgroundColor3 = Theme.colors.glassLight
+	field.BackgroundTransparency = 0.2
+	field.BorderSizePixel = 0
+	field.Parent = row
+	round(field, Theme.metrics.radiusSm)
+	stroke(field, Theme.colors.glassStroke, 1, 0.5)
+
+	local valueLabel = Widgets.text(field, tostring(value), 11.5, Theme.colors.text, "medium",
+		Enum.TextXAlignment.Center)
+	valueLabel.Size = UDim2.new(1, -8, 1, 0)
+	valueLabel.Position = UDim2.fromOffset(4, 0)
+
+	local api = { frame = row, field = field }
+
+	local function setValue(v, silent)
+		value = v
+		valueLabel.Text = tostring(v)
+		if not silent and opts.onChange then
+			opts.onChange(v)
+		end
+	end
+
+	-- enquanto esta a escutar, a primeira tecla premida define o atalho
+	local connection = nil
+	local function stopListening()
+		listening = false
+		if connection ~= nil then
+			pcall(function()
+				connection:Disconnect()
+			end)
+			connection = nil
+		end
+		valueLabel.Text = tostring(value)
+		stroke(field, Theme.colors.glassStroke, 1, 0.5)
+	end
+
+	field.MouseButton1Click:Connect(function()
+		if listening then
+			stopListening()
+			return
+		end
+		listening = true
+		valueLabel.Text = "..."
+		stroke(field, Theme.colors.accentBright, 1, 0.2)
+
+		connection = UIS.InputBegan:Connect(function(input)
+			if not listening then
+				return
+			end
+			local kind = safeProp(input, "UserInputType")
+			local name = safeProp(input, "KeyCode")
+			if type(kind) == "string" then
+				name = kind
+			elseif name == nil then
+				name = kind
+			end
+			if name == nil then
+				return
+			end
+			local label = KEY_NAMES[tostring(name)] or tostring(name)
+			setValue(label)
+			stopListening()
+		end)
+	end)
+
+	api.setValue = setValue
+	setValue(value, true)
+	return api
 end
 
 -- =====================================================================
@@ -3577,28 +3832,44 @@ local Window = {}
 Window.TABS = {
 	{ id = "combat", label = "Combat", icon = "crosshair" },
 	{ id = "visuals", label = "Visuals", icon = "eye" },
-	{ id = "settings", label = "Settings", icon = "gear" },
-	{ id = "misc", label = "Misc", icon = "shield" },
+	{ id = "misc", label = "World", icon = "globe" },
 }
+
+-- As abas dependem da plataforma: no PC ha uma aba de keybinds, no
+-- telemóvel o espaco e precious e o FOV Circle fica fixo no centro.
+local IS_MOBILE = false
+if UIS then
+	IS_MOBILE = safeProp(UIS, "TouchEnabled") == true and safeProp(UIS, "MouseEnabled") ~= true
+end
+
+Window.IS_MOBILE = IS_MOBILE
+
+if not IS_MOBILE then
+	Window.TABS[#Window.TABS + 1] = { id = "keybinds", label = "Keys", icon = "gear" }
+end
 
 -- ordem das seccoes dentro de cada aba
 Window.SECTIONS = {
 	combat = {
-		{ name = "Aiming" },
-		{ name = "Hitbox" },
-		{ name = "Movement" },
+		{ name = "Aimbot" },
+		{ name = "Silent Aim" },
+		{ name = "Gun Mods" },
 	},
 	visuals = {
-		{ name = "Overlay" },
-		{ name = "Lighting" },
-	},
-	settings = {
-		{ name = "Interface" },
-		{ name = "Performance" },
+		{ name = "Player ESP" },
+		{ name = "NPC ESP" },
+		{ name = "Object ESP" },
+		{ name = "Environment" },
+		{ name = "Custom Crosshair" },
 	},
 	misc = {
+		{ name = "Player" },
+		{ name = "Utility" },
+		{ name = "Config" },
 		{ name = "Protection" },
-		{ name = "Utilities" },
+	},
+	keybinds = {
+		{ name = "Hotkeys" },
 	},
 }
 
@@ -4161,6 +4432,31 @@ function Window.create(screenGui, opts)
 							onClick = feature.onClick,
 						})
 						button.LayoutOrder = layoutOrder
+					elseif feature.kind == "dropdown" then
+						local row = Widgets.dropdown(body, {
+							label = feature.label,
+							description = feature.description,
+							options = feature.options,
+							default = feature.default,
+							onChange = feature.onChange,
+						})
+						row.frame.LayoutOrder = layoutOrder
+					elseif feature.kind == "color" then
+						local row = Widgets.color(body, {
+							label = feature.label,
+							description = feature.description,
+							default = feature.default,
+							onChange = feature.onChange,
+						})
+						row.frame.LayoutOrder = layoutOrder
+					elseif feature.kind == "keybind" then
+						local row = Widgets.keybind(body, {
+							label = feature.label,
+							description = feature.description,
+							default = feature.default,
+							onChange = feature.onChange,
+						})
+						row.frame.LayoutOrder = layoutOrder
 					end
 				end
 			end
@@ -4274,6 +4570,54 @@ function Window.create(screenGui, opts)
 		end,
 	})
 
+	-- ------------------------------------------------------- FOV Circle
+	--
+	-- No telemóvel nao ha FOV slider nem hotkeys: o circulo do FOV fica
+	-- fixo no centro do ecra, para se saber onde a mira vai buscar.
+	-- E apenas um elemento de interface (a matematica do FOV e do
+	-- silent aim fica para depois).
+	local fovCircle = nil
+	if Window.IS_MOBILE then
+		fovCircle = Instance.new("Frame")
+		fovCircle.Name = "NexusFovCircle"
+		fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+		fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+		fovCircle.Size = UDim2.fromOffset(220, 220)
+		fovCircle.BackgroundTransparency = 1
+		fovCircle.BorderSizePixel = 0
+		fovCircle.ZIndex = 5
+		fovCircle.Parent = screenGui
+		round(fovCircle, 110)
+
+		stroke(fovCircle, Theme.colors.accent, 1.5, 0.55)
+		local fovGradient = Instance.new("UIGradient")
+		fovGradient.Color = Theme.accentBar()
+		fovGradient.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.15),
+			NumberSequenceKeypoint.new(1, 0.85),
+		})
+		fovGradient.Parent = fovCircle
+	end
+
+	-- --------------------------------------------------------- watermark
+	--
+	-- Texto discreto no canto superior: identifica o script sem tapar
+	-- a visao (transparencia alta, tamanho pequeno).
+	local watermark = Instance.new("TextLabel")
+	watermark.Name = "NexusWatermark"
+	watermark.BackgroundTransparency = 1
+	watermark.Text = "NexusHub | Project Delta"
+	watermark.TextSize = 12
+	watermark.TextColor3 = Theme.colors.accentBright
+	watermark.TextTransparency = 0.45
+	watermark.Font = Theme.getFont("medium")
+	watermark.TextXAlignment = Enum.TextXAlignment.Left
+	watermark.TextYAlignment = Enum.TextYAlignment.Center
+	watermark.Size = UDim2.fromOffset(210, 18)
+	watermark.Position = UDim2.fromOffset(14, 10)
+	watermark.ZIndex = 8
+	watermark.Parent = screenGui
+
 	-- ------------------------------------------------- botao flutuante
 	local fab = Instance.new("TextButton")
 	fab.Name = "NexusFab"
@@ -4375,6 +4719,9 @@ function Window.create(screenGui, opts)
 		fab = fab,
 		uiScale = uiScale,
 		fabScale = fabScale,
+		fovCircle = fovCircle,
+		watermark = watermark,
+		isMobile = Window.IS_MOBILE,
 		tabButtons = tabButtons,
 		indicator = indicator,
 		windowDrag = windowDrag,
@@ -4415,420 +4762,851 @@ function Window.create(screenGui, opts)
 end
 
 -- =====================================================================
+-- 10b. SETTINGS
+--
+-- Todas as preferencias do menu vivem aqui. Os toggles e os sliders
+-- escrevem nesta tabela; a logica pesada (matematica de mira, ESP,
+-- bullet drop) fica para depois, nos lugares marcados.
+--
+-- E um global do ambiente do script: o jogo nao o alcanca (cada script
+-- tem o seu ambiente), e da para mexer nele a partir do executor.
+-- =====================================================================
+
+Settings = {
+	-- ------------------------------------------------ COMBAT / Aimbot
+	aimbot_smooth = true,
+	aimbot_smoothness = 8,
+	aimbot_fov = 120,
+	aimbot_team_check = false,
+	aimbot_target = "Nearest", -- "Nearest" | "Lowest Health"
+	aimbot_prediction = false,
+	aimbot_auto_shoot = false,
+	aimbot_sticky = false,
+
+	-- ----------------------------------------------- COMBAT / Silent Aim
+	silent_aim = false,
+	silent_aim_fov = 120,
+	silent_aim_color = Color3.fromRGB(34, 197, 94),
+
+	-- ------------------------------------------------ COMBAT / Gun Mods
+	no_recoil = false,
+	no_spread = false,
+	no_bullet_drop = false,
+	no_drag = false,
+	instant_ads = false,
+	zoom = 1,
+
+	-- --------------------------------------------- VISUALS / Player ESP
+	esp_box = false,
+	esp_name = false,
+	esp_distance = false,
+	esp_health = false,
+	esp_skeleton = false,
+	esp_chams = false,
+	esp_tracer = false,
+	esp_viewline = false,
+	esp_weapon = false,
+
+	-- ----------------------------------------------- VISUALS / NPC ESP
+	esp_npc = false,
+
+	-- --------------------------------------------- VISUALS / Object ESP
+	esp_loot = false,
+	esp_crate = false,
+	esp_extraction = false,
+
+	-- ------------------------------------------ VISUALS / Environment
+	fullbright = false,
+	no_fog = false,
+	no_grass = false,
+	time_changer = 12,
+
+	-- -------------------------------------- VISUALS / Custom Crosshair
+	custom_crosshair = false,
+	crosshair_rainbow = true,
+
+	-- ------------------------------------------------- MISC / Player
+	walk_speed = 16,
+	jump_power = 50,
+	anti_afk = false,
+
+	-- ------------------------------------------------ MISC / Utility
+	mod_detector = false,
+	boss_info = false,
+	off_screen_arrows = false,
+
+	-- ------------------------------------------------ KEYBINDS (PC)
+	key_aimbot = "Mouse2",
+	key_esp = "E",
+	key_silent_aim = "Q",
+	key_menu = "End",
+}
+
+-- =====================================================================
 -- 11. FEATURES (descricoes + ligacoes ao runtime)
 -- =====================================================================
 
--- ---------------------------------------------------------------- combate
+-- ---------------------------------------------------------------- COMBAT
+--
+-- As features sao declarativas: cada toggle/slider escreve na tabela
+-- Settings. A logica pesada (matematica de mira, ESP, bullet drop)
+-- fica para depois, nos pontos marcados.
+
+-- Seccao Aimbot ------------------------------------------------------
+Features.register({
+	id = "aimbot_smooth",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "toggle",
+	order = 1,
+	label = "Aimbot Smooth",
+	description = "Suaviza a movimento da mira",
+	default = Settings.aimbot_smooth,
+	onChange = function(value)
+		Settings.aimbot_smooth = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+Features.register({
+	id = "aimbot_smoothness",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "slider",
+	order = 2,
+	label = "Smoothness",
+	description = "Velocidade da interpolacao (maior = mais lento)",
+	min = 1,
+	max = 30,
+	step = 1,
+	default = Settings.aimbot_smoothness,
+	format = function(v)
+		return string.format("%d", v)
+	end,
+	onChange = function(value)
+		Settings.aimbot_smoothness = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+Features.register({
+	id = "aimbot_fov",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "slider",
+	order = 3,
+	label = "FOV",
+	description = "Raio de selecao de alvo (graus)",
+	min = 30,
+	max = 360,
+	step = 5,
+	default = Settings.aimbot_fov,
+	format = function(v)
+		return string.format("%d", v)
+	end,
+	onChange = function(value)
+		Settings.aimbot_fov = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+Features.register({
+	id = "aimbot_team_check",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "toggle",
+	order = 4,
+	label = "Team Check",
+	description = "Ignora quem e da mesma equipa",
+	default = Settings.aimbot_team_check,
+	onChange = function(value)
+		Settings.aimbot_team_check = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+Features.register({
+	id = "aimbot_target",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "dropdown",
+	order = 5,
+	label = "Target Selection",
+	description = "Como o alvo e escolhido",
+	options = { "Nearest", "Lowest Health" },
+	default = Settings.aimbot_target,
+	onChange = function(value)
+		Settings.aimbot_target = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+Features.register({
+	id = "aimbot_prediction",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "toggle",
+	order = 6,
+	label = "Prediction",
+	description = "Antecipa o movimento do alvo (lead)",
+	default = Settings.aimbot_prediction,
+	onChange = function(value)
+		Settings.aimbot_prediction = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+Features.register({
+	id = "aimbot_auto_shoot",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "toggle",
+	order = 7,
+	label = "Auto Shoot",
+	description = "Dispara sozinho quando o alvo esta na mira",
+	default = Settings.aimbot_auto_shoot,
+	onChange = function(value)
+		Settings.aimbot_auto_shoot = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+Features.register({
+	id = "aimbot_sticky",
+	tab = "combat",
+	section = "Aimbot",
+	kind = "toggle",
+	order = 8,
+	label = "Sticky Aim",
+	description = "Mantem o mesmo alvo ate ele sair do FOV",
+	default = Settings.aimbot_sticky,
+	onChange = function(value)
+		Settings.aimbot_sticky = value
+		-- [LOGICA AIMBOT AQUI]
+	end,
+})
+
+-- Seccao Silent Aim --------------------------------------------------
 Features.register({
 	id = "silent_aim",
 	tab = "combat",
-	section = "Aiming",
+	section = "Silent Aim",
 	kind = "toggle",
 	order = 1,
 	label = "Silent Aim",
 	description = "Mira assistida no Head do inimigo",
-	default = false,
+	default = Settings.silent_aim,
 	onChange = function(value)
+		Settings.silent_aim = value
+		-- o runtime que ja existe continua a funcionar (reescreve o
+		-- raycast para o Head do alvo); a logica nova entra aqui:
 		Runtime.setSilentAim(value)
-		Notify.show(value and "Silent Aim on" or "Silent Aim off", value and "ok" or "info")
+		-- [LOGICA SILENT AIM AQUI]
 	end,
 })
 
 Features.register({
-	id = "aimbot",
+	id = "silent_aim_fov",
 	tab = "combat",
-	section = "Aiming",
-	kind = "toggle",
-	order = 2,
-	label = "Aimbot",
-	description = "A camera segue o alvo com suavizacao",
-	default = false,
-	onChange = function(value)
-		Runtime.setAimbot(value)
-		Notify.show(value and "Aimbot on" or "Aimbot off", value and "ok" or "info")
-	end,
-})
-
-Features.register({
-	id = "aim_fov",
-	tab = "combat",
-	section = "Aiming",
+	section = "Silent Aim",
 	kind = "slider",
-	order = 3,
-	label = "Aim FOV",
-	description = "Campo de visao da selecao de alvo",
+	order = 2,
+	label = "Silent FOV",
+	description = "Raio do silent aim (graus)",
 	min = 30,
 	max = 360,
 	step = 5,
-	default = 120,
+	default = Settings.silent_aim_fov,
 	format = function(v)
 		return string.format("%d", v)
 	end,
 	onChange = function(value)
-		combatConfig.fov = value
+		Settings.silent_aim_fov = value
+		-- [LOGICA SILENT AIM AQUI]
 	end,
 })
 
 Features.register({
-	id = "hit_chance",
+	id = "silent_aim_color",
 	tab = "combat",
-	section = "Aiming",
-	kind = "slider",
-	order = 4,
-	label = "Hit Chance",
-	description = "Probabilidade de o tiro acertar",
-	min = 10,
-	max = 100,
-	step = 5,
-	default = 90,
-	format = function(v)
-		return string.format("%d%%", v)
-	end,
+	section = "Silent Aim",
+	kind = "color",
+	order = 3,
+	label = "FOV Color",
+	description = "Cor do circulo do FOV",
+	default = Settings.silent_aim_color,
 	onChange = function(value)
-		combatConfig.hitChance = value
+		Settings.silent_aim_color = value
+		-- o circulo do FOV (fixo no centro, no telemóvel) segue a cor
+		local circle = Window.instance and Window.instance.fovCircle
+		if circle ~= nil then
+			local stroke = circle:FindFirstChildOfClass("UIStroke")
+			if stroke ~= nil then
+				safeSet(stroke, "Color", value)
+			end
+		end
+		-- [LOGICA SILENT AIM AQUI]
 	end,
 })
 
+-- Seccao Gun Mods ----------------------------------------------------
 Features.register({
-	id = "aim_jitter",
+	id = "no_recoil",
 	tab = "combat",
-	section = "Aiming",
-	kind = "slider",
-	order = 5,
-	label = "Aim Jitter",
-	description = "Desvio aleatorio da mira",
-	min = 0,
-	max = 100,
-	step = 5,
-	default = 35,
-	format = function(v)
-		return string.format("%d%%", v)
-	end,
-	onChange = function(value)
-		combatConfig.jitter = value / 100
-	end,
-})
-
-Features.register({
-	id = "aim_smooth",
-	tab = "combat",
-	section = "Aiming",
-	kind = "slider",
-	order = 6,
-	label = "Aim Smooth",
-	description = "Velocidade de interpolacao da camera",
-	min = 1,
-	max = 30,
-	step = 1,
-	default = 8,
-	format = function(v)
-		return string.format("%d", v)
-	end,
-	onChange = function(value)
-		combatConfig.smooth = value
-	end,
-})
-
-Features.register({
-	id = "hitbox_expander",
-	tab = "combat",
-	section = "Hitbox",
-	kind = "toggle",
-	order = 7,
-	label = "Hitbox Expander",
-	description = "Aumenta a hitbox do inimigo",
-	default = false,
-	onChange = function(value)
-		Runtime.setHitbox(value)
-		Notify.show(value and "Hitbox Expander on" or "Hitbox Expander off", value and "ok" or "info")
-	end,
-})
-
-Features.register({
-	id = "hitbox_scale",
-	tab = "combat",
-	section = "Hitbox",
-	kind = "slider",
-	order = 8,
-	label = "Hitbox Scale",
-	description = "Multiplicador da hitbox",
-	min = 100,
-	max = 300,
-	step = 10,
-	default = 160,
-	format = function(v)
-		return string.format("%d%%", v)
-	end,
-	onChange = function(value)
-		combatConfig.hitboxScale = value / 100
-	end,
-})
-
--- ---------------------------------------------------------------- movimento
-Features.register({
-	id = "speed_hack",
-	tab = "combat",
-	section = "Movement",
-	kind = "toggle",
-	order = 9,
-	label = "Speed Hack",
-	description = "Aumenta a velocidade (o anti-cheat ve o valor original)",
-	default = false,
-	onChange = function(value)
-		Runtime.setMovementEnabled(value)
-		Notify.show(value and "Speed Hack on" or "Speed Hack off", value and "ok" or "info")
-	end,
-})
-
-Features.register({
-	id = "walk_speed",
-	tab = "combat",
-	section = "Movement",
-	kind = "slider",
-	order = 10,
-	label = "Walk Speed",
-	description = "Velocidade de caminhada",
-	min = 16,
-	max = 150,
-	step = 1,
-	default = 16,
-	format = function(v)
-		return string.format("%d", v)
-	end,
-	onChange = function(value)
-		Runtime.setWalkSpeed(value)
-	end,
-})
-
-Features.register({
-	id = "jump_power",
-	tab = "combat",
-	section = "Movement",
-	kind = "slider",
-	order = 11,
-	label = "Jump Power",
-	description = "Altura do salto",
-	min = 50,
-	max = 250,
-	step = 5,
-	default = 50,
-	format = function(v)
-		return string.format("%d", v)
-	end,
-	onChange = function(value)
-		Runtime.setJumpPower(value)
-	end,
-})
-
--- ---------------------------------------------------------------- visuais
-Features.register({
-	id = "esp",
-	tab = "visuals",
-	section = "Overlay",
+	section = "Gun Mods",
 	kind = "toggle",
 	order = 1,
-	label = "ESP",
-	description = "Caixa, nome e vida dos inimigos",
-	default = false,
+	label = "No Recoil",
+	description = "Anula o recoio da arma",
+	default = Settings.no_recoil,
 	onChange = function(value)
-		Runtime.setESP(value)
-		Notify.show(value and "ESP on" or "ESP off", value and "ok" or "info")
+		Settings.no_recoil = value
+		-- [LOGICA GUN MODS AQUI]
 	end,
 })
 
+Features.register({
+	id = "no_spread",
+	tab = "combat",
+	section = "Gun Mods",
+	kind = "toggle",
+	order = 2,
+	label = "No Spread",
+	description = "Anula a dispersao do tiro",
+	default = Settings.no_spread,
+	onChange = function(value)
+		Settings.no_spread = value
+		-- [LOGICA GUN MODS AQUI]
+	end,
+})
+
+Features.register({
+	id = "no_bullet_drop",
+	tab = "combat",
+	section = "Gun Mods",
+	kind = "toggle",
+	order = 3,
+	label = "No Bullet Drop",
+	description = "A bala nao perde velocidade",
+	default = Settings.no_bullet_drop,
+	onChange = function(value)
+		Settings.no_bullet_drop = value
+		-- [LOGICA GUN MODS AQUI]
+	end,
+})
+
+Features.register({
+	id = "no_drag",
+	tab = "combat",
+	section = "Gun Mods",
+	kind = "toggle",
+	order = 4,
+	label = "No Drag",
+	description = "A bala nao e affected pela resistencia",
+	default = Settings.no_drag,
+	onChange = function(value)
+		Settings.no_drag = value
+		-- [LOGICA GUN MODS AQUI]
+	end,
+})
+
+Features.register({
+	id = "instant_ads",
+	tab = "combat",
+	section = "Gun Mods",
+	kind = "toggle",
+	order = 5,
+	label = "Instant ADS",
+	description = "Mira rapida ao olhar",
+	default = Settings.instant_ads,
+	onChange = function(value)
+		Settings.instant_ads = value
+		-- [LOGICA GUN MODS AQUI]
+	end,
+})
+
+Features.register({
+	id = "zoom",
+	tab = "combat",
+	section = "Gun Mods",
+	kind = "slider",
+	order = 6,
+	label = "Zoom",
+	description = "Multiplicador da mira",
+	min = 1,
+	max = 5,
+	step = 0.5,
+	default = Settings.zoom,
+	format = function(v)
+		return string.format("%.1fx", v)
+	end,
+	onChange = function(value)
+		Settings.zoom = value
+		-- [LOGICA GUN MODS AQUI]
+	end,
+})
+
+-- ---------------------------------------------------------------- VISUALS
+
+-- Seccao Player ESP --------------------------------------------------
 Features.register({
 	id = "esp_box",
 	tab = "visuals",
-	section = "Overlay",
+	section = "Player ESP",
 	kind = "toggle",
-	order = 2,
-	label = "ESP Box",
-	description = "Caixa a volta do corpo",
-	default = true,
+	order = 1,
+	label = "Box",
+	description = "Caixa a volta do inimigo",
+	default = Settings.esp_box,
 	onChange = function(value)
-		Runtime.setESPBox(value)
+		Settings.esp_box = value
+		-- [LOGICA ESP AQUI]
 	end,
 })
 
 Features.register({
-	id = "esp_names",
+	id = "esp_name",
 	tab = "visuals",
-	section = "Overlay",
+	section = "Player ESP",
+	kind = "toggle",
+	order = 2,
+	label = "Name",
+	description = "Nome do jogador",
+	default = Settings.esp_name,
+	onChange = function(value)
+		Settings.esp_name = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+Features.register({
+	id = "esp_distance",
+	tab = "visuals",
+	section = "Player ESP",
 	kind = "toggle",
 	order = 3,
-	label = "ESP Names",
-	description = "Nome do inimigo",
-	default = true,
+	label = "Distance",
+	description = "Distancia ao alvo",
+	default = Settings.esp_distance,
 	onChange = function(value)
-		Runtime.setESPNames(value)
+		Settings.esp_distance = value
+		-- [LOGICA ESP AQUI]
 	end,
 })
 
 Features.register({
 	id = "esp_health",
 	tab = "visuals",
-	section = "Overlay",
+	section = "Player ESP",
 	kind = "toggle",
 	order = 4,
-	label = "ESP Health",
+	label = "Health",
 	description = "Barra de vida",
-	default = true,
+	default = Settings.esp_health,
 	onChange = function(value)
-		Runtime.setESPHealth(value)
+		Settings.esp_health = value
+		-- [LOGICA ESP AQUI]
 	end,
 })
 
 Features.register({
-	id = "fullbright",
+	id = "esp_skeleton",
 	tab = "visuals",
-	section = "Lighting",
+	section = "Player ESP",
 	kind = "toggle",
 	order = 5,
-	label = "Fullbright",
-	description = "Luz maxima no mapa",
-	default = false,
+	label = "Skeleton",
+	description = "Esqueleto do jogador",
+	default = Settings.esp_skeleton,
 	onChange = function(value)
-		Runtime.setFullbright(value)
-		Notify.show(value and "Fullbright on" or "Fullbright off", value and "ok" or "info")
+		Settings.esp_skeleton = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+Features.register({
+	id = "esp_chams",
+	tab = "visuals",
+	section = "Player ESP",
+	kind = "toggle",
+	order = 6,
+	label = "Chams",
+	description = "Highlight no inimigo",
+	default = Settings.esp_chams,
+	onChange = function(value)
+		Settings.esp_chams = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+Features.register({
+	id = "esp_tracer",
+	tab = "visuals",
+	section = "Player ESP",
+	kind = "toggle",
+	order = 7,
+	label = "Tracer",
+	description = "Linha ate ao inimigo",
+	default = Settings.esp_tracer,
+	onChange = function(value)
+		Settings.esp_tracer = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+Features.register({
+	id = "esp_viewline",
+	tab = "visuals",
+	section = "Player ESP",
+	kind = "toggle",
+	order = 8,
+	label = "Viewline",
+	description = "Linha de visao do inimigo",
+	default = Settings.esp_viewline,
+	onChange = function(value)
+		Settings.esp_viewline = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+Features.register({
+	id = "esp_weapon",
+	tab = "visuals",
+	section = "Player ESP",
+	kind = "toggle",
+	order = 9,
+	label = "Weapon ESP",
+	description = "Nome da arma do inimigo",
+	default = Settings.esp_weapon,
+	onChange = function(value)
+		Settings.esp_weapon = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+-- Seccao NPC ESP -----------------------------------------------------
+Features.register({
+	id = "esp_npc",
+	tab = "visuals",
+	section = "NPC ESP",
+	kind = "toggle",
+	order = 1,
+	label = "NPC ESP",
+	description = "Marca NPCs e inimigos controlados por IA",
+	default = Settings.esp_npc,
+	onChange = function(value)
+		Settings.esp_npc = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+-- Seccao Object ESP --------------------------------------------------
+Features.register({
+	id = "esp_loot",
+	tab = "visuals",
+	section = "Object ESP",
+	kind = "toggle",
+	order = 1,
+	label = "Loot",
+	description = "Marca o loot no chao",
+	default = Settings.esp_loot,
+	onChange = function(value)
+		Settings.esp_loot = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+Features.register({
+	id = "esp_crate",
+	tab = "visuals",
+	section = "Object ESP",
+	kind = "toggle",
+	order = 2,
+	label = "Crate",
+	description = "Marca as caixas",
+	default = Settings.esp_crate,
+	onChange = function(value)
+		Settings.esp_crate = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+Features.register({
+	id = "esp_extraction",
+	tab = "visuals",
+	section = "Object ESP",
+	kind = "toggle",
+	order = 3,
+	label = "Extraction",
+	description = "Marca os pontos de extracao",
+	default = Settings.esp_extraction,
+	onChange = function(value)
+		Settings.esp_extraction = value
+		-- [LOGICA ESP AQUI]
+	end,
+})
+
+-- Seccao Environment -------------------------------------------------
+Features.register({
+	id = "fullbright",
+	tab = "visuals",
+	section = "Environment",
+	kind = "toggle",
+	order = 1,
+	label = "Fullbright",
+	description = "Remove as sombras",
+	default = Settings.fullbright,
+	onChange = function(value)
+		Settings.fullbright = value
+		-- [LOGICA ENVIRONMENT AQUI]
 	end,
 })
 
 Features.register({
 	id = "no_fog",
 	tab = "visuals",
-	section = "Lighting",
+	section = "Environment",
 	kind = "toggle",
-	order = 6,
+	order = 2,
 	label = "No Fog",
-	description = "Remove Atmosphere e neblina",
-	default = false,
+	description = "Remove o nevoeiro",
+	default = Settings.no_fog,
 	onChange = function(value)
-		Runtime.setNoFog(value)
+		Settings.no_fog = value
+		-- [LOGICA ENVIRONMENT AQUI]
 	end,
 })
 
 Features.register({
-	id = "fov",
+	id = "time_changer",
 	tab = "visuals",
-	section = "Lighting",
+	section = "Environment",
 	kind = "slider",
-	order = 7,
-	label = "Field of View",
-	min = 30,
-	max = 120,
+	order = 3,
+	label = "Time Changer",
+	description = "Hora do dia (0-24)",
+	min = 0,
+	max = 24,
 	step = 1,
-	default = 70,
+	default = Settings.time_changer,
+	format = function(v)
+		return string.format("%02d:00", v)
+	end,
+	onChange = function(value)
+		Settings.time_changer = value
+		-- [LOGICA ENVIRONMENT AQUI]
+	end,
+})
+
+Features.register({
+	id = "no_grass",
+	tab = "visuals",
+	section = "Environment",
+	kind = "toggle",
+	order = 4,
+	label = "No Grass",
+	description = "Remove a vegetacao",
+	default = Settings.no_grass,
+	onChange = function(value)
+		Settings.no_grass = value
+		-- [LOGICA ENVIRONMENT AQUI]
+	end,
+})
+
+-- Seccao Custom Crosshair --------------------------------------------
+Features.register({
+	id = "custom_crosshair",
+	tab = "visuals",
+	section = "Custom Crosshair",
+	kind = "toggle",
+	order = 1,
+	label = "Custom Crosshair",
+	description = "Mira customizada (arco-iris)",
+	default = Settings.custom_crosshair,
+	onChange = function(value)
+		Settings.custom_crosshair = value
+		-- [LOGICA CROSSHAIR AQUI]
+	end,
+})
+
+-- ---------------------------------------------------------------- MISC
+
+-- Seccao Player ------------------------------------------------------
+Features.register({
+	id = "walk_speed",
+	tab = "misc",
+	section = "Player",
+	kind = "slider",
+	order = 1,
+	label = "WalkSpeed",
+	description = "Velocidade de caminhada",
+	min = 16,
+	max = 150,
+	step = 1,
+	default = Settings.walk_speed,
 	format = function(v)
 		return string.format("%d", v)
 	end,
 	onChange = function(value)
-		Runtime.setFieldOfView(value)
+		Settings.walk_speed = value
+		-- com o spoof ligado, o anti-cheat ve o valor original
+		Runtime.setWalkSpeed(value)
+		Runtime.setMovementEnabled(value ~= 16)
+		-- [LOGICA MOVIMENTO AQUI]
 	end,
 })
 
 Features.register({
-	id = "brightness",
-	tab = "visuals",
-	section = "Lighting",
-	kind = "slider",
-	order = 8,
-	label = "Brightness",
-	min = 0,
-	max = 5,
-	step = 0.1,
-	default = 1,
-	format = function(v)
-		return string.format("%.1f", v)
-	end,
-	onChange = function(value)
-		Runtime.setBrightness(value)
-	end,
-})
-
--- -------------------------------------------------------------- settings
-Features.register({
-	id = "ui_scale",
-	tab = "settings",
-	section = "Interface",
-	kind = "slider",
-	order = 1,
-	label = "UI Scale",
-	description = "Escala da interface",
-	min = 60,
-	max = 115,
-	step = 5,
-	default = 100,
-	format = function(v)
-		return string.format("%d%%", v)
-	end,
-	onChange = function(value)
-		if Window.instance then
-			Window.instance.setScale(value / 100)
-		end
-	end,
-})
-
-Features.register({
-	id = "opacity",
-	tab = "settings",
-	section = "Interface",
+	id = "jump_power",
+	tab = "misc",
+	section = "Player",
 	kind = "slider",
 	order = 2,
-	label = "Background Opacity",
-	min = 0,
-	max = 70,
+	label = "JumpPower",
+	description = "Altura do salto",
+	min = 50,
+	max = 200,
 	step = 5,
-	default = 12,
+	default = Settings.jump_power,
 	format = function(v)
-		return string.format("%d%%", v)
+		return string.format("%d", v)
 	end,
 	onChange = function(value)
-		if Window.instance then
-			Window.instance.setOpacity(value / 100)
-		end
+		Settings.jump_power = value
+		Runtime.setJumpPower(value)
+		Runtime.setMovementEnabled(value ~= 50)
+		-- [LOGICA MOVIMENTO AQUI]
 	end,
 })
 
 Features.register({
-	id = "animations",
-	tab = "settings",
-	section = "Interface",
+	id = "anti_afk",
+	tab = "misc",
+	section = "Player",
 	kind = "toggle",
 	order = 3,
-	label = "Animations",
-	description = "Transicoes e pulsos do menu",
-	default = true,
+	label = "Anti-AFK",
+	description = "Evita ser kicked por inatividade",
+	default = Settings.anti_afk,
 	onChange = function(value)
-		Anim.setEnabled(value)
+		Settings.anti_afk = value
+		-- [LOGICA ANTI-AFK AQUI]
 	end,
 })
 
+-- Seccao Utility -----------------------------------------------------
 Features.register({
-	id = "fps",
-	tab = "settings",
-	section = "Performance",
+	id = "mod_detector",
+	tab = "misc",
+	section = "Utility",
 	kind = "toggle",
-	order = 4,
-	label = "FPS Counter",
-	description = "Contador de FPS na barra",
-	default = false,
+	order = 1,
+	label = "Cheater/Mod Detector",
+	description = "Procura outros menus no jogo",
+	default = Settings.mod_detector,
 	onChange = function(value)
-		Runtime.setFpsCounter(value)
+		Settings.mod_detector = value
+		-- [LOGICA DETECTOR AQUI]
 	end,
 })
 
--- ------------------------------------------------------------------ misc
 Features.register({
-	id = "protect_scans",
+	id = "boss_info",
+	tab = "misc",
+	section = "Utility",
+	kind = "toggle",
+	order = 2,
+	label = "Boss Info",
+	description = "Painel flutuante com a vida do boss",
+	default = Settings.boss_info,
+	onChange = function(value)
+		Settings.boss_info = value
+		-- [LOGICA BOSS INFO AQUI]
+	end,
+})
+
+Features.register({
+	id = "off_screen_arrows",
+	tab = "misc",
+	section = "Utility",
+	kind = "toggle",
+	order = 3,
+	label = "Off-screen Arrows",
+	description = "Setas para os inimigos fora do ecra",
+	default = Settings.off_screen_arrows,
+	onChange = function(value)
+		Settings.off_screen_arrows = value
+		-- [LOGICA OOF AQUI]
+	end,
+})
+
+-- Seccao Config ------------------------------------------------------
+Features.register({
+	id = "config_save",
+	tab = "misc",
+	section = "Config",
+	kind = "button",
+	order = 1,
+	label = "Save Config",
+	icon = "copy",
+	onClick = function()
+		-- [LOGICA SAVE CONFIG AQUI]
+		Notify.show("Config guardada", "ok")
+	end,
+})
+
+Features.register({
+	id = "config_load",
+	tab = "misc",
+	section = "Config",
+	kind = "button",
+	order = 2,
+	label = "Load Config",
+	icon = "refresh",
+	onClick = function()
+		-- [LOGICA LOAD CONFIG AQUI]
+		Notify.show("Config carregada", "ok")
+	end,
+})
+
+Features.register({
+	id = "config_unload",
+	tab = "misc",
+	section = "Config",
+	kind = "button",
+	order = 3,
+	label = "Unload",
+	icon = "close",
+	variant = "danger",
+	onClick = function()
+		-- descarrega a interface: destroi a ScreenGui (e o hook deixa
+		-- de ver a UI, porque o container ja nao existe)
+		local gui = Window.instance and Window.instance.root
+		if gui ~= nil and safeProp(gui, "Parent") ~= nil then
+			safeCall(function()
+				gui:Destroy()
+			end)
+		end
+		-- [LOGICA UNLOAD AQUI]
+	end,
+})
+
+-- Seccao Protection --------------------------------------------------
+-- O nucleo seguro: anti-kick e bloqueio de remotes.
+Features.register({
+	id = "protect_kick",
 	tab = "misc",
 	section = "Protection",
 	kind = "toggle",
 	order = 1,
-	label = "Block Scans",
-	description = "Oculta a UI a scans por nome",
+	label = "Anti-Kick",
+	description = "Anula o Kick do LocalPlayer",
 	default = true,
 	onChange = function(value)
-		Stealth.blockScans = value == true
+		Stealth.antiKick = value == true
+		if value then
+			Stealth.installAntiKick()
+		end
 	end,
 })
 
@@ -4847,224 +5625,90 @@ Features.register({
 })
 
 Features.register({
-	id = "protect_spoof",
+	id = "ui_scale",
 	tab = "misc",
-	section = "Protection",
-	kind = "toggle",
-	order = 3,
-	label = "Property Spoof",
-	description = "O anti-cheat ve o WalkSpeed original",
-	default = true,
-	onChange = function(value)
-		Stealth.spoofEnabled = value == true
-		if not value then
-			local humanoid = Runtime.getHumanoid()
-			if humanoid then
-				Stealth.clearSpoof(humanoid)
-			end
-		end
-	end,
-})
-
-Features.register({
-	id = "protect_kick",
-	tab = "misc",
-	section = "Protection",
-	kind = "toggle",
+	section = "Config",
+	kind = "slider",
 	order = 4,
-	label = "Anti-Kick",
-	description = "Anula o Kick do LocalPlayer",
-	default = true,
+	label = "UI Scale",
+	description = "Escala da interface",
+	min = 0.6,
+	max = 1.15,
+	step = 0.05,
+	default = 1,
+	format = function(v)
+		return string.format("%.2fx", v)
+	end,
 	onChange = function(value)
-		Stealth.antiKick = value == true
-		if value then
-			Stealth.installAntiKick()
+		local menu = Window.instance
+		if menu ~= nil then
+			menu.setScale(value)
 		end
 	end,
 })
 
+-- ---------------------------------------------------------------- KEYBINDS
+--
+-- So no PC: no telemóvel nao ha teclado.
 Features.register({
-	id = "protect_globals",
-	tab = "misc",
-	section = "Protection",
-	kind = "toggle",
-	order = 5,
-	label = "Hide Globals",
-	description = "Esconde as APIs do executor ao jogo",
-	default = true,
+	id = "key_aimbot",
+	tab = "keybinds",
+	section = "Hotkeys",
+	kind = "keybind",
+	order = 1,
+	label = "Aimbot Key",
+	description = "Tecla do aimbot",
+	default = Settings.key_aimbot,
 	onChange = function(value)
-		Stealth.protectGlobals = value == true
-		if value then
-			Stealth.protectGlobalEnvironment()
-		end
+		Settings.key_aimbot = value
+		-- [LOGICA KEYBINDS AQUI]
 	end,
 })
 
 Features.register({
-	id = "protect_connections",
-	tab = "misc",
-	section = "Protection",
-	kind = "toggle",
-	order = 6,
-	label = "Kill AC Connections",
-	description = "Desliga ligacoes do anti-cheat (getconnections)",
-	default = true,
+	id = "key_esp",
+	tab = "keybinds",
+	section = "Hotkeys",
+	kind = "keybind",
+	order = 2,
+	label = "ESP Key",
+	description = "Tecla do ESP",
+	default = Settings.key_esp,
 	onChange = function(value)
-		Stealth.disableConnections = value == true
-		if value then
-			local count = Stealth.disableAntiCheatConnections()
-			Notify.show(string.format("%d ligacao(oes) do anti-cheat desligada(s)", count), "warn")
-		end
+		Settings.key_esp = value
+		-- [LOGICA KEYBINDS AQUI]
 	end,
 })
 
 Features.register({
-	id = "protect_validation",
-	tab = "misc",
-	section = "Protection",
-	kind = "toggle",
-	order = 7,
-	label = "Validation Spoof",
-	description = "As funcoes de validacao devolvem sempre true",
-	default = true,
+	id = "key_silent_aim",
+	tab = "keybinds",
+	section = "Hotkeys",
+	kind = "keybind",
+	order = 3,
+	label = "Silent Aim Key",
+	description = "Tecla do silent aim",
+	default = Settings.key_silent_aim,
 	onChange = function(value)
-		Stealth.validationSpoof = value == true
-		if value then
-			Stealth.installValidationSpoof()
-		end
+		Settings.key_silent_aim = value
+		-- [LOGICA KEYBINDS AQUI]
 	end,
 })
 
 Features.register({
-	id = "protect_lab",
-	tab = "misc",
-	section = "Protection",
-	kind = "toggle",
-	order = 8,
-	label = "Destroy AC Lab",
-	description = "Caca e destroi o FustAcLab",
-	default = true,
+	id = "key_menu",
+	tab = "keybinds",
+	section = "Hotkeys",
+	kind = "keybind",
+	order = 4,
+	label = "Menu Key",
+	description = "Tecla que abre e fecha o menu",
+	default = Settings.key_menu,
 	onChange = function(value)
-		Stealth.destroyLab = value == true
-		if value then
-			local count = Stealth.destroyAcLab()
-			Notify.show(string.format("%d lab(s) do anti-cheat destruido(s)", count), "warn")
-		end
+		Settings.key_menu = value
+		-- [LOGICA KEYBINDS AQUI]
 	end,
 })
-
-Features.register({
-	id = "copy_discord",
-	tab = "misc",
-	section = "Utilities",
-	kind = "button",
-	order = 7,
-	label = "Copy Discord",
-	icon = "copy",
-	onClick = function()
-		local ok = false
-		if type(API.setclipboard) == "function" then
-			ok = safeCall(function()
-				API.setclipboard("discord.gg/nexus")
-				return true
-			end) == true
-		end
-		if not ok then
-			local guiService = getService("GuiService")
-			if guiService then
-				safeCall(function()
-					guiService:SetClipboard("discord.gg/nexus")
-				end)
-				ok = true
-			end
-		end
-		Notify.show(ok and "Discord copiado" or "Nao foi possivel copiar", ok and "ok" or "error")
-	end,
-})
-
-Features.register({
-	id = "copy_job",
-	tab = "misc",
-	section = "Utilities",
-	kind = "button",
-	order = 8,
-	label = "Copy Server ID",
-	icon = "copy",
-	onClick = function()
-		local jobId = safeProp(game, "JobId") or ""
-		local ok = false
-		if type(API.setclipboard) == "function" then
-			ok = safeCall(function()
-				API.setclipboard(jobId)
-				return true
-			end) == true
-		end
-		if not ok then
-			local guiService = getService("GuiService")
-			if guiService then
-				safeCall(function()
-					guiService:SetClipboard(jobId)
-				end)
-				ok = true
-			end
-		end
-		Notify.show(ok and "JobId copiado" or "Nao foi possivel copiar", ok and "ok" or "error")
-	end,
-})
-
-Features.register({
-	id = "session_info",
-	tab = "misc",
-	section = "Utilities",
-	kind = "button",
-	order = 9,
-	label = "Session Info",
-	icon = "spark",
-	onClick = function()
-		local localPlayer = Players and safeProp(Players, "LocalPlayer")
-		local name = localPlayer and safeProp(localPlayer, "Name") or "?"
-		local jobId = safeProp(game, "JobId") or "?"
-		Notify.show(string.format("%s @ %s", name, string.sub(jobId, 1, 8)), "info")
-	end,
-})
-
--- contador de FPS (usado pela feature de Settings)
-function Runtime.setFpsCounter(enabled)
-	if enabled then
-		if Runtime.fpsConnection then
-			return
-		end
-		local label = Widgets.text(Window.instance.chrome, "0 FPS", 9, Theme.colors.textFaint, "medium", Enum.TextXAlignment.Right)
-		label.Name = "Fps"
-		label.Size = UDim2.fromOffset(70, 0)
-		label.Position = UDim2.new(1, -210, 0, 0)
-		Runtime.fpsLabel = label
-
-		local frames = 0
-		local elapsed = 0
-		Runtime.fpsConnection = RunService.RenderStepped:Connect(function(dt)
-			frames = frames + 1
-			elapsed = elapsed + dt
-			if elapsed >= 1 then
-				if Runtime.fpsLabel then
-					Runtime.fpsLabel.Text = string.format("%d FPS", frames)
-				end
-				frames = 0
-				elapsed = 0
-			end
-		end)
-		return
-	end
-
-	if Runtime.fpsConnection then
-		Runtime.fpsConnection:Disconnect()
-		Runtime.fpsConnection = nil
-	end
-	if Runtime.fpsLabel then
-		Runtime.fpsLabel:Destroy()
-		Runtime.fpsLabel = nil
-	end
-end
 
 -- =====================================================================
 -- 12. BOOT
@@ -5118,10 +5762,8 @@ function Nexus.boot()
 		end)
 	end
 
-	-- 6) limpeza das ligacoes do anti-cheat (depois da UI existir) e
-	-- destruicao do laboratorio do anti-cheat
+	-- 6) limpeza das ligacoes do anti-cheat (depois da UI existir)
 	Stealth.disableAntiCheatConnections()
-	Stealth.destroyAcLab()
 
 	return {
 		gui = screenGui,

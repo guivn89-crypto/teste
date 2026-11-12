@@ -227,7 +227,9 @@ if ok and type(instance) == "table" then
 	check("ScreenGui tem parent", gui ~= nil and gui.Parent ~= nil)
 	check("bundle cria a janela", menu ~= nil and menu.window ~= nil)
 	check("bundle cria o botao flutuante", menu ~= nil and menu.fab ~= nil)
-	check("bundle tem 4 abas", menu ~= nil and countTabs(menu) == 4)
+	-- no telemóvel (Delta) sao 3 abas; no PC ha mais uma (Keys)
+	check("bundle tem 3 abas (mobile)", menu ~= nil and countTabs(menu) == 3,
+		menu and countTabs(menu))
 
 	-- o hook foi instalado manualmente (sem hookmetamethod)
 	check("hook instalado manualmente", stealth ~= nil and stealth.hookMethod == "manual",
