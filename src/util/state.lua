@@ -14,10 +14,6 @@ State.values = {}
 State.listeners = {}
 State.order = {}
 
-local function key(entry)
-	return entry.key
-end
-
 --- Regista uma chave com valor inicial.
 function State.register(k, defaultValue)
 	if State.values[k] == nil then

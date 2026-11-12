@@ -381,9 +381,10 @@ if ok and instance then
 	local enemyHead = enemy.Character:FindFirstChild("Head")
 	local origin = env.Vector3.new(0, 5, 0)
 	local rayArgs = table.pack(origin, env.Vector3.new(0, 0, -1), nil)
-	local handled, newArgs = protect.handlers[#protect.handlers](env.workspace, "Raycast", rayArgs)
+	local handled, mode, newArgs = protect.handlers[#protect.handlers](env.workspace, "Raycast", rayArgs)
 	check("raycast reescrito", handled == true)
-	if handled then
+	check("raycast reescreve os argumentos", mode == "args")
+	if handled and type(newArgs) == "table" then
 		local expected = (enemyHead.Position - origin).Unit
 		check("raycast aponta ao Head do inimigo",
 			tostring(newArgs[2]) == tostring(expected),
@@ -391,13 +392,14 @@ if ok and instance then
 	end
 
 	local ray = env.Ray.new(origin, env.Vector3.new(0, 0, -1))
-	local rayHandled, rayArgs = protect.handlers[#protect.handlers](
+	local rayHandled, rayMode, rayArgs = protect.handlers[#protect.handlers](
 		env.workspace,
 		"FindPartOnRayWithIgnoreList",
 		table.pack(ray, {})
 	)
 	check("FindPartOnRayWithIgnoreList reescrito", rayHandled == true)
-	if rayHandled then
+	check("FindPartOnRay reescreve os argumentos", rayMode == "args")
+	if rayHandled and type(rayArgs) == "table" then
 		check("ray aponta ao Head do inimigo",
 			tostring(rayArgs[1].Direction) == tostring((enemyHead.Position - origin).Unit),
 			tostring(rayArgs[1].Direction))
@@ -481,6 +483,181 @@ if ok and instance then
 	end)))
 	local toastHost = findByName(gui, "Toasts")
 	check("contentor de toasts existe", toastHost ~= nil)
+
+	-- 9) regressoes: os erros que esta auditoria encontrou em producao
+	print("[9] regressoes")
+
+	-- 9.1 rawget sobre uma Instance
+	-- No Roblox, rawget(instance, "Name") lanca "rawget table expected,
+	-- got instance". O codigo nunca pode fazer rawget sobre uma instance.
+	local rawgetOk = pcall(function()
+		return env.rawget(coreGui, "Name")
+	end)
+	check("mock: rawget sobre instance lanca (como no motor)", rawgetOk == false)
+	check("isReportRemote nao rebenta com instance real",
+		pcall(protect.isReportRemote, coreGui) == true)
+	check("isGuiContainer nao rebenta com instance real",
+		pcall(protect.isGuiContainer, coreGui) == true)
+	check("filterInstances nao rebenta com instances reais",
+		pcall(protect.filterInstances, { coreGui, gui }) == true)
+	check("remote real nao e de report", protect.isReportRemote(coreGui) == false)
+
+	local fakeReport = env.Instance.new("RemoteEvent")
+	fakeReport.Name = "ReportPlayer"
+	fakeReport.Parent = coreGui
+	check("remote de report real reconhecido", protect.isReportRemote(fakeReport) == true)
+
+	-- 9.2 GroupTransparency so existe no CanvasGroup
+	local groupOk = pcall(function()
+		local frame = env.Instance.new("Frame")
+		frame.GroupTransparency = 1
+	end)
+	check("mock: GroupTransparency num Frame lanca (como no motor)", groupOk == false)
+	local toast = notify.show("regressao", "info")
+	check("toast e um CanvasGroup (GroupTransparency valido)",
+		toast ~= nil and toast.ClassName == "CanvasGroup", toast and toast.ClassName)
+
+	-- 9.3 deteccao de Vector3 (no Roblox nunca e "table")
+	check("isVector3 reconhece um Vector3 real", combat.isVector3(env.Vector3.new(1, 2, 3)) == true)
+	check("isVector3 rejeita uma string", combat.isVector3("x") == false)
+	check("isVector3 rejeita nil", combat.isVector3(nil) == false)
+
+	-- 9.4 parenting da ScreenGui
+	local guiParentOk = pcall(function()
+		local orphan = env.Instance.new("ScreenGui")
+		orphan.Parent = env.Instance.new("Folder")
+	end)
+	check("mock: ScreenGui fora de CoreGui/PlayerGui lanca (como no motor)", guiParentOk == false)
+
+	local function insideGuiHost(instance)
+		local current = instance
+		local guard = 0
+		while current ~= nil and guard < 32 do
+			guard = guard + 1
+			local className = current.ClassName
+			if className == "CoreGui" or className == "PlayerGui" or className == "StarterGui" then
+				return true
+			end
+			current = current.Parent
+		end
+		return false
+	end
+	check("ScreenGui do menu esta dentro de CoreGui/PlayerGui", insideGuiHost(gui) == true)
+
+	-- 9.5 fontes: nenhum label pode ficar sem fonte
+	local theme = loaded["src/ui/theme"]
+	check("getFont nunca devolve nil", theme.getFont("bold") ~= nil)
+	check("getFont com peso desconhecido nao rebenta",
+		pcall(theme.getFont, "peso-inexistente") == true)
+	local missingFont = 0
+	local function walkFonts(node)
+		for _, child in ipairs(node.Children) do
+			if child.ClassName == "TextLabel" and child.Font == nil then
+				missingFont = missingFont + 1
+			end
+			walkFonts(child)
+		end
+	end
+	walkFonts(gui)
+	check("todas as TextLabels tem fonte", missingFont == 0, missingFont)
+
+	-- 9.6 slider: responde a touch (mobile)
+	local function findByNameUnder(node, name)
+		for _, child in ipairs(node.Children) do
+			if child.Name == name then
+				return child
+			end
+			local nested = findByNameUnder(child, name)
+			if nested ~= nil then
+				return nested
+			end
+		end
+		return nil
+	end
+
+	local sliderTrack = findByNameUnder(gui, "Track")
+	check("slider tem track", sliderTrack ~= nil)
+	if sliderTrack ~= nil then
+		sliderTrack.AbsoluteSize = env.Vector2.new(200, 6)
+		sliderTrack.AbsolutePosition = env.Vector2.new(0, 0)
+		local sliderFill = findByNameUnder(sliderTrack, "Fill")
+		sliderTrack:fire("InputBegan", {
+			UserInputType = env.Enum.UserInputType.Touch,
+			Position = env.Vector2.new(100, 0),
+		})
+		local ratio = sliderFill and sliderFill.Size.X.Scale or -1
+		check("slider responde a touch", math.abs(ratio - 0.5) < 0.02, ratio)
+	end
+
+	-- 9.7 drag da janela: move e respeita os limites do ecra
+	local chrome = findByName(gui, "Chrome")
+	local windowFrame = findByName(gui, "Window")
+	local rootFrame = findByName(gui, "Root")
+	check("chrome existe", chrome ~= nil)
+	if chrome ~= nil and windowFrame ~= nil and rootFrame ~= nil then
+		rootFrame.AbsoluteSize = env.Vector2.new(1000, 600)
+		windowFrame.AbsoluteSize = env.Vector2.new(400, 300)
+		local uis = env.game:GetService("UserInputService")
+
+		chrome:fire("InputBegan", {
+			UserInputType = env.Enum.UserInputType.MouseButton1,
+			Position = env.Vector2.new(500, 100),
+		})
+		uis.InputChanged:fire({
+			UserInputType = env.Enum.UserInputType.MouseMovement,
+			Position = env.Vector2.new(100, 100),
+		})
+		local left = windowFrame.Position.X.Offset
+		check("drag move a janela", left < 500, left)
+		check("drag nao deixa a janela sair do ecra", left >= 200 - 0.01, left)
+
+		uis.InputChanged:fire({
+			UserInputType = env.Enum.UserInputType.MouseMovement,
+			Position = env.Vector2.new(1400, 100),
+		})
+		local right = windowFrame.Position.X.Offset
+		check("drag nao deixa a janela sair pela direita", right <= 800 + 0.01, right)
+	end
+
+	-- 9.8 ESP: esconde os desenhos quando o jogador morre
+	visuals.setESP(true)
+	env.game:GetService("RunService").RenderStepped:fire(0.016)
+	local enemyHumanoid = enemy.Character:FindFirstChildOfClass("Humanoid")
+	if enemyHumanoid ~= nil then
+		enemyHumanoid.Health = 0
+		env.game:GetService("RunService").RenderStepped:fire(0.016)
+		local visible = 0
+		for _, drawing in pairs(env.__mock.drawings) do
+			if drawing.Visible then
+				visible = visible + 1
+			end
+		end
+		check("ESP esconde quando o jogador morre", visible == 0, visible)
+		enemyHumanoid.Health = 100
+	end
+	visuals.setESP(false)
+
+	-- 9.9 performance do hook: 20 mil chamadas nao podem arrastar
+	local started = os.clock()
+	for _ = 1, 20000 do
+		coreGui:FindFirstChild("LegitGui")
+	end
+	local elapsed = os.clock() - started
+	check("hook do namecall e barato (20k chamadas)", elapsed < 2.0, string.format("%.3fs", elapsed))
+
+	-- 9.10 proteccao do container (syn.protect_gui)
+	check("syn.protect_gui foi chamado com a ScreenGui",
+		env.__mock.protectedGui == gui, env.__mock.protectedGui)
+
+	-- 9.11 contrato do hookmetamethod: tem de devolver o handler anterior
+	local originalHandler = env.hookmetamethod(env.game, "__namecall", function()
+		return nil
+	end)
+	check("hookmetamethod devolve um handler original utilizavel",
+		type(originalHandler) == "function")
+	env.hookmetamethod(env.game, "__namecall", originalHandler)
+	check("o jogo volta a responder depois de um hookmetamethod",
+		coreGui:FindFirstChild("LegitGui") ~= nil)
 end
 
 print("")

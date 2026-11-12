@@ -126,7 +126,7 @@ function Intro.run(screenGui, opts)
 	title.Position = UDim2.fromScale(0.5, 0.615)
 	title.Size = UDim2.fromOffset(620, 44)
 	title.BackgroundTransparency = 1
-	title.Font = Theme.getFont("bold")
+	Theme.applyFont(title, "bold")
 	title.Text = opts.title or "MENU-HYZERLX"
 	title.TextSize = 34
 	title.TextColor3 = Theme.colors.text
@@ -146,7 +146,7 @@ function Intro.run(screenGui, opts)
 	subtitle.Position = UDim2.fromScale(0.5, 0.665)
 	subtitle.Size = UDim2.fromOffset(620, 20)
 	subtitle.BackgroundTransparency = 1
-	subtitle.Font = Theme.getFont("medium")
+	Theme.applyFont(subtitle, "medium")
 	subtitle.Text = ""
 	subtitle.TextSize = 11
 	subtitle.TextColor3 = Theme.colors.textDim
@@ -186,7 +186,7 @@ function Intro.run(screenGui, opts)
 	status.Position = UDim2.fromScale(0.5, 0.765)
 	status.Size = UDim2.fromOffset(420, 18)
 	status.BackgroundTransparency = 1
-	status.Font = Theme.getFont("medium")
+	Theme.applyFont(status, "medium")
 	status.Text = "initialising"
 	status.TextSize = 10
 	status.TextColor3 = Theme.colors.textFaint
@@ -201,7 +201,7 @@ function Intro.run(screenGui, opts)
 	footer.Position = UDim2.fromScale(0.5, 0.93)
 	footer.Size = UDim2.fromOffset(520, 18)
 	footer.BackgroundTransparency = 1
-	footer.Font = Theme.getFont("regular")
+	Theme.applyFont(footer, "regular")
 	footer.Text = string.format("%s  ·  %s", env.name, (Compat.isMobile() and "mobile" or "desktop"))
 	footer.TextSize = 9.5
 	footer.TextColor3 = Theme.colors.textFaint

@@ -59,10 +59,6 @@ local function ring(parent, x, y, d, color, thickness)
 	return frame
 end
 
-local function line(parent, x, y, len, color, thickness, rotation)
-	return rect(parent, x, y, len, thickness or 1.6, color, rotation or 0, (thickness or 1.6) / 2)
-end
-
 local function lineCentered(parent, cx, cy, len, color, thickness, rotation)
 	local t = thickness or 1.6
 	local x = cx - (len / 2)

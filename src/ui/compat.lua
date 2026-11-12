@@ -134,6 +134,15 @@ function Compat.isStudio()
 		and type(Compat.execGlobal("hookmetamethod")) ~= "function"
 end
 
+--- Cache das APIs do executor.
+---
+--- execGlobal e chamado no CAMINHO QUENTE do hook de __namecall (a cada
+--- chamada de metodo do jogo). A versao anterior construia uma lista de
+--- ambientes candidatos e fazia 3 pcall(getfenv) por chamada - alocacao
+--- suficiente para causar lag no mobile. O ambiente nao muda durante a
+--- sessao, por isso o resultado e memorizado.
+local apiCache = {}
+
 --- Le um global do ambiente de execucao, com fallback para _G.
 --- E a funcao que todos os modulos devem usar para aceder a APIs de
 --- executor: rawget(_G, ...) nao as encontra.
@@ -141,16 +150,23 @@ end
 --- A procura e feita em varios ambientes (getgenv, ambiente do script,
 --- _G), porque cada executor injecta as APIs num sitio diferente.
 function Compat.execGlobal(name)
+	local cached = apiCache[name]
+	if cached ~= nil then
+		return cached
+	end
+
 	local env = Compat.executionEnv()
 	if env ~= nil then
 		local value = rawget(env, name)
 		if value ~= nil then
+			apiCache[name] = value
 			return value
 		end
 		local mock = rawget(env, "__mock")
 		if type(mock) == "table" and type(mock.executorApi) == "table" then
 			local api = mock.executorApi[name]
 			if api ~= nil then
+				apiCache[name] = api
 				return api
 			end
 		end
@@ -163,12 +179,17 @@ function Compat.execGlobal(name)
 		if candidate ~= env then
 			local value = rawget(candidate, name)
 			if value ~= nil then
+				apiCache[name] = value
 				return value
 			end
 		end
 	end
 
-	return rawget(_G, name)
+	local global = rawget(_G, name)
+	if global ~= nil then
+		apiCache[name] = global
+	end
+	return global
 end
 
 --- Devolve um servico do jogo. Workspace nao existe em todos os
@@ -289,14 +310,44 @@ function Compat.isMobile()
 	return touch == true and mouse ~= true
 end
 
+--- O contentor onde um ScreenGui pode ser parentizado?
+---
+--- Um ScreenGui criado em runtime so e desenhado se estiver dentro de
+--- CoreGui, PlayerGui ou StarterGui (ou de um descendente deles). Uma
+--- pasta solta dentro da Camera - o truque classico do Delta - deixa o
+--- ScreenGui invisivel: o menu nao aparecia no mobile.
+local function isScreenGuiHost(instance)
+	if instance == nil then
+		return false
+	end
+	local current = instance
+	local guard = 0
+	while current ~= nil and guard < 16 do
+		guard = guard + 1
+		local className = safeCall(function()
+			return current.ClassName
+		end)
+		if className == "CoreGui" or className == "PlayerGui" or className == "StarterGui" then
+			return true
+		end
+		current = safeCall(function()
+			return current.Parent
+		end)
+	end
+	return false
+end
+
 --- Container onde a ScreenGui vai ser parentizada.
 ---
---- Em executor:
----   1. gethui() (Synapse, Fluxus, Codex)
----   2. pasta invisivel dentro de workspace.CurrentCamera (Delta, que nao
----      expoe gethui)
----   PlayerGui e CoreGui nunca sao usados num executor: sao os containers
----   que o anti-cheat varre a procura da UI.
+--- Ordem:
+---   1. gethui() (Synapse, Fluxus, Codex): container protegido do executor.
+---      Se o executor devolver um ScreenGui em vez de um container, esse
+---      ScreenGui e usado directamente (nao se pode parentar um ScreenGui
+---      dentro de outro ScreenGui).
+---   2. nil: o fallback esta em createScreenGui (CoreGui -> PlayerGui).
+---
+--- PlayerGui e CoreGui nunca sao usados num executor sem gethui(): sao os
+--- containers que o anti-cheat varre a procura da UI.
 ---
 --- Em Studio (sem executor) nao ha anti-cheat, por isso o PlayerGui serve
 --- e e o unico container onde a UI e desenhada.
@@ -305,42 +356,49 @@ function Compat.getHudParent()
 		local gui = safeCall(function()
 			return Compat.execGlobal("gethui")()
 		end)
-		if gui then
+		if gui ~= nil then
+			local className = safeCall(function()
+				return gui.ClassName
+			end)
+			if className == "ScreenGui" then
+				return gui, "gethui-screengui"
+			end
 			return gui, "gethui"
 		end
-	end
-
-	if not Compat.isStudio() then
-		-- Delta e executores sem gethui(): pasta oculta dentro da camara.
-		local camera = safeCall(function()
-			return workspace.CurrentCamera
-		end)
-		if camera then
-			local holder = safeCall(function()
-				local folder = Instance.new("Folder")
-				folder.Name = Compat.randomName("Hx")
-				folder.Parent = camera
-				return folder
-			end)
-			if holder then
-				return holder, "camera-folder"
-			end
-		end
-	end
-
-	-- Studio (sem executor): unico sitio onde a UI aparece sem anti-cheat.
-	local playerGui = safeCall(function()
-		local player = game:GetService("Players").LocalPlayer
-		return player and player:FindFirstChildOfClass("PlayerGui")
-	end)
-	if playerGui then
-		return playerGui, "PlayerGui"
 	end
 
 	return nil, "none"
 end
 
+--- Protege uma instancia com syn.protect_gui (quando existe).
+---
+--- A API e deprecated no Synapse X, mas ainda redireciona o parenting
+--- para o container protegido. Qualquer erro e ignorado.
+function Compat.protectGui(instance)
+	if instance == nil then
+		return false
+	end
+	local syn = Compat.execGlobal("syn")
+	if type(syn) == "table" and type(syn.protect_gui) == "function" then
+		return safeCall(function()
+			syn.protect_gui(instance)
+			return true
+		end) == true
+	end
+	local protectGui = Compat.execGlobal("protectgui")
+	if type(protectGui) == "function" then
+		return safeCall(function()
+			protectGui(instance)
+			return true
+		end) == true
+	end
+	return false
+end
+
 --- Cria a ScreenGui raiz com ajustes que funcionam em PC e Mobile.
+---
+--- Devolve a ScreenGui e a origem do parent ("gethui", "CoreGui",
+--- "PlayerGui" ou "none").
 function Compat.createScreenGui(name)
 	local parent, source = Compat.getHudParent()
 	local gui = Instance.new("ScreenGui")
@@ -349,7 +407,65 @@ function Compat.createScreenGui(name)
 	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 999
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.Parent = parent
+
+	-- o executor devolveu um ScreenGui: usa-se esse (nao da para
+	-- parentar um ScreenGui dentro de outro ScreenGui)
+	if parent ~= nil and safeCall(function()
+		return parent.ClassName
+	end) == "ScreenGui" then
+		gui = parent
+		gui.ResetOnSpawn = false
+		gui.IgnoreGuiInset = true
+		gui.DisplayOrder = 999
+		gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		return gui, source
+	end
+
+	local attached = false
+	if parent ~= nil and isScreenGuiHost(parent) then
+		attached = safeCall(function()
+			gui.Parent = parent
+			return gui.Parent ~= nil
+		end) == true
+	end
+
+	if not attached then
+		-- fallback 1: CoreGui (com protecção, se o executor tiver)
+		local coreGui = safeCall(function()
+			return game:GetService("CoreGui")
+		end)
+		if coreGui ~= nil then
+			Compat.protectGui(gui)
+			attached = safeCall(function()
+				gui.Parent = coreGui
+				return gui.Parent ~= nil
+			end) == true
+			if attached then
+				source = "CoreGui"
+			end
+		end
+	end
+
+	if not attached then
+		-- fallback 2: PlayerGui (Studio)
+		local playerGui = safeCall(function()
+			local player = game:GetService("Players").LocalPlayer
+			return player and player:FindFirstChildOfClass("PlayerGui")
+		end)
+		if playerGui ~= nil then
+			attached = safeCall(function()
+				gui.Parent = playerGui
+				return gui.Parent ~= nil
+			end) == true
+			if attached then
+				source = "PlayerGui"
+			end
+		end
+	end
+
+	if not attached then
+		return gui, "none"
+	end
 	return gui, source
 end
 

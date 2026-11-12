@@ -88,6 +88,12 @@ Protect.hiddenInstances = setmetatable({}, { __mode = "k" })
 Protect.protectedContainers = setmetatable({}, { __mode = "k" })
 Protect.handlers = {}
 
+-- caches de classificacao (weak keys): o hook e chamado em todas as
+-- chamadas de metodo do jogo, e classificar a instancia a cada vez
+-- alocava strings
+local guiContainerCache = setmetatable({}, { __mode = "k" })
+local reportRemoteCache = setmetatable({}, { __mode = "k" })
+
 Protect.hooked = false
 Protect.old = nil
 Protect.hookMethod = "none" -- "manual" | "hookmetamethod" | "none"
@@ -97,6 +103,47 @@ Protect.getfenvOverride = nil
 local Players = Compat.cloneRef(Compat.getService("Players"))
 
 -- ------------------------------------------------------------------ utils
+
+--- Le uma propriedade de um objecto sem rebentar.
+---
+--- No Roblox uma Instance e userdata (nao uma tabela), por isso
+--- rawget(instance, "Name") lanca:
+---     "rawget table expected, got instance"
+--- Esse erro rebentava o hook de __namecall, porque o hook corre em TODAS
+--- as chamadas de metodo do jogo. Aqui o rawget so e usado quando o valor
+--- e mesmo uma tabela; nos restantes casos a propriedade e lida com pcall
+--- (o mesmo mecanismo que o motor usa para devolver nil em vez de erro).
+---@param instance any
+---@param key string
+---@return any
+local function safeProperty(instance, key)
+	if instance == nil then
+		return nil
+	end
+	if type(instance) == "table" then
+		local ok, value = pcall(rawget, instance, key)
+		if ok then
+			return value
+		end
+	end
+	local ok, value = pcall(function()
+		return instance[key]
+	end)
+	if ok then
+		return value
+	end
+	return nil
+end
+
+--- Nome em minusculas, ou nil se o valor nao for uma string.
+--- (a funcao existe so para o analisador estatico narrowing: o type() de
+--- um any nao e refinado pelo Luau)
+local function lowerName(value)
+	if type(value) ~= "string" then
+		return nil
+	end
+	return string.lower(value)
+end
 
 --- Uma API do executor.
 ---
@@ -153,23 +200,22 @@ function Protect.isReportRemote(instance)
 	if instance == nil then
 		return false
 	end
-	local name = rawget(instance, "Name")
-	if type(name) ~= "string" then
-		local ok, value = pcall(function()
-			return instance.Name
-		end)
-		name = ok and value or nil
+	local cached = reportRemoteCache[instance]
+	if cached ~= nil then
+		return cached
 	end
-	if type(name) ~= "string" then
-		return false
-	end
-	name = string.lower(name)
-	for _, token in ipairs(REPORT_NAMES) do
-		if string.find(name, token, 1, true) then
-			return true
+	local lowered = lowerName(safeProperty(instance, "Name"))
+	local result = false
+	if lowered ~= nil then
+		for _, token in ipairs(REPORT_NAMES) do
+			if string.find(lowered, token, 1, true) then
+				result = true
+				break
+			end
 		end
 	end
-	return false
+	reportRemoteCache[instance] = result
+	return result
 end
 
 --- Regista um container para que os filhos dele nao aparecam num scan.
@@ -191,6 +237,10 @@ end
 
 --- O container e um dos sitios onde o jogo procura GUIs?
 --- CoreGui e PlayerGui tambem contam: e ai que a UI costuma estar.
+---
+--- O resultado e cacheado por instancia: o hook passa por aqui em todas
+--- as chamadas de metodo do jogo, e um string.lower() por chamada era
+--- alocacao suficiente para causar lag no mobile.
 function Protect.isGuiContainer(instance)
 	if instance == nil then
 		return false
@@ -198,18 +248,17 @@ function Protect.isGuiContainer(instance)
 	if Protect.isProtected(instance) then
 		return true
 	end
-	local name = rawget(instance, "Name")
-	if type(name) ~= "string" then
-		local ok, value = pcall(function()
-			return instance.Name
-		end)
-		name = ok and value or nil
+	local cached = guiContainerCache[instance]
+	if cached ~= nil then
+		return cached
 	end
-	if type(name) ~= "string" then
-		return false
+	local lowered = lowerName(safeProperty(instance, "Name"))
+	local result = false
+	if lowered ~= nil then
+		result = lowered == "coregui" or lowered == "playergui" or lowered == "corescriptgui"
 	end
-	name = string.lower(name)
-	return name == "coregui" or name == "playergui" or name == "corescriptgui"
+	guiContainerCache[instance] = result
+	return result
 end
 
 --- Esconde uma instancia (a UI e os highlights criados pelo menu).
@@ -230,14 +279,9 @@ local function isUnderHidden(instance)
 		if Protect.hiddenInstances[current] then
 			return true
 		end
-		local parent = rawget(current, "Parent")
-		if parent == nil then
-			local ok, value = pcall(function()
-				return current.Parent
-			end)
-			parent = ok and value or nil
-		end
-		current = parent
+		-- rawget sobre uma Instance rebenta ("rawget table expected, got
+		-- instance"): a propriedade e lida com pcall
+		current = safeProperty(current, "Parent")
 	end
 	return false
 end
@@ -262,11 +306,15 @@ end
 --- (para o jogo continuar a ver game, workspace, script, ...) mas que
 --- esconde os nomes das APIs do executor. Os nomes escondidos devolvem
 --- nil em vez de erro, para nao dar azo a um scan que os procure.
+---
+--- A delegacao e por metatable (e nao uma copia dos valores): o jogo
+--- pode chamar getfenv() muitas vezes por segundo, e copiar o ambiente
+--- inteiro em cada chamada era alocacao suficiente para causar lag.
 local function cleanEnvironment(source)
 	if type(source) ~= "table" then
 		return source
 	end
-	local clean = setmetatable({}, {
+	return setmetatable({}, {
 		__index = function(_, key)
 			if EXEC_GLOBALS[key] then
 				return nil
@@ -276,34 +324,61 @@ local function cleanEnvironment(source)
 		__newindex = function(_, key, value)
 			source[key] = value
 		end,
+		-- iteracao: os pares vem do ambiente original, menos os globais
+		-- do executor (para um scan que percorra o ambiente nao ver as
+		-- APIs do executor)
+		__iter = function(state)
+			local key, value = next(source, state)
+			while key ~= nil and EXEC_GLOBALS[key] do
+				key, value = next(source, key)
+			end
+			return key, value
+		end,
 	})
-	-- os valores ja presentes sao copiados (e os do executor, nao)
-	for key, value in pairs(source) do
-		if not EXEC_GLOBALS[key] then
-			clean[key] = value
-		end
-	end
-	return clean
 end
 
 -- ------------------------------------------------------------------- hook
 
---- Processa uma chamada namecall.
---- @param self o receiver da chamada
---- @param method o nome do metodo chamado
---- @param args os argumentos
---- @param results os resultados da chamada original
---- @return table {handled: boolean, results: table}
-local function handleNamecall(self, method, args, results)
-	-- handlers das features (silent aim)
+--- Numero de elementos de uma lista de resultados.
+--- As listas vindas de table.pack tem `n`; as construidas a mao nao.
+local function countOf(list)
+	if type(list) ~= "table" then
+		return 0
+	end
+	if type(list.n) == "number" then
+		return list.n
+	end
+	return #list
+end
+
+--- Decisao ANTES da chamada original.
+---
+--- Os handlers das features (silent aim) reescrevem os ARGUMENTOS: e por
+--- isso que a decisao tem de ser tomada antes de a chamada original
+--- acontecer. Devolve:
+---   nil                  -> segue normal
+---   {mode="args", args}  -> chamar o metodo com outros argumentos
+---   {mode="results", r}  -> devolver outro resultado
+local function preCallDecision(self, method, args)
 	for index = 1, #Protect.handlers do
 		local handler = Protect.handlers[index]
-		local handled, newArgs = handler(self, method, args)
+		local handled, mode, payload = handler(self, method, args)
 		if handled then
-			return { handled = true, results = newArgs }
+			if mode == "results" then
+				return { mode = "results", results = payload }
+			end
+			return { mode = "args", args = payload }
 		end
 	end
+	return nil
+end
 
+--- Decisao DEPOIS da chamada original.
+---
+--- Aqui so se mexem nos RESULTADOS (filtrar um scan, bloquear um report,
+--- anular um Kick). O `self` e a instancia que recebeu a chamada.
+--- @return table {handled: boolean, results: table}
+local function postCallDecision(self, method, args, results)
 	if not Protect.enabled then
 		return { handled = false }
 	end
@@ -315,8 +390,10 @@ local function handleNamecall(self, method, args, results)
 		local relevant = Protect.isProtected(self) or Protect.isGuiContainer(self)
 		if relevant then
 			local caller = Protect.isGameCaller()
-			-- checkcaller() == true significa que a chamada vem do jogo:
-			-- e essa que o anti-cheat faz e que temos de bloquear
+			-- isGameCaller() == true significa que a chamada vem do JOGO
+			-- (o anti-cheat). checkcaller() == true seria o contrario: a
+			-- thread foi criada pelo executor.
+			-- Sem checkcaller() (nil) tratamos como jogo: e o mais seguro.
 			if caller == true or caller == nil then
 				if method == "FindFirstChild" or method == "FindFirstChildOfClass" then
 					if Protect.shouldHideName(args[1]) then
@@ -364,6 +441,58 @@ local function sharedMetatable()
 	return nil
 end
 
+--- O corpo do hook, partilhado pelos dois metodos de instalacao.
+---
+--- Regras:
+---   - a decisao dos handlers e tomada ANTES da chamada original, para
+---     que a reescrita de argumentos (silent aim) chegue a ser executada
+---   - a chamada original acontece uma unica vez, com os argumentos finais
+---   - o numero de resultados e preservado (table.pack/unpack)
+--- @param getOld funcao que devolve o handler original
+--- @param getNameCallMethod funcao que devolve o nome do metodo em curso
+local function makeHook(getOld, getNameCallMethod)
+	return function(self, ...)
+		local old = getOld()
+		if type(old) ~= "function" then
+			return nil
+		end
+
+		local method = nil
+		if type(getNameCallMethod) == "function" then
+			method = getNameCallMethod()
+		end
+		if method == nil then
+			return old(self, ...)
+		end
+
+		local args = table.pack(...)
+
+		local decision = preCallDecision(self, method, args)
+		if decision ~= nil and decision.mode == "args" then
+			local newArgs = decision.args
+			local count = countOf(newArgs)
+			local results = table.pack(old(self, table.unpack(newArgs, 1, count)))
+			return table.unpack(results, 1, results.n)
+		end
+
+		local results = table.pack(old(self, ...))
+
+		if decision ~= nil and decision.mode == "results" then
+			local replacement = decision.results
+			local count = countOf(replacement)
+			return table.unpack(replacement, 1, count)
+		end
+
+		local post = postCallDecision(self, method, args, results)
+		if post.handled then
+			local count = countOf(post.results)
+			return table.unpack(post.results, 1, count)
+		end
+
+		return table.unpack(results, 1, results.n)
+	end
+end
+
 --- Hook manual sobre a metatable partilhada das instances.
 --- @return boolean sucesso
 local function installManualHook()
@@ -387,22 +516,9 @@ local function installManualHook()
 		if type(setReadonly) == "function" then
 			setReadonly(mt, false)
 		end
-		rawset(mt, "__namecall", function(self, ...)
-			local method = nil
-			if type(getNameCallMethod) == "function" then
-				method = getNameCallMethod()
-			end
-			if method == nil then
-				return old(self, ...)
-			end
-			local args = table.pack(...)
-			local results = table.pack(old(self, ...))
-			local decision = handleNamecall(self, method, args, results)
-			if decision.handled then
-				return table.unpack(decision.results, 1, decision.results.n)
-			end
-			return table.unpack(results, 1, results.n)
-		end)
+		rawset(mt, "__namecall", makeHook(function()
+			return old
+		end, getNameCallMethod))
 		if type(setReadonly) == "function" then
 			setReadonly(mt, true)
 		end
@@ -412,31 +528,47 @@ local function installManualHook()
 end
 
 --- Hook via hookmetamethod (fallback).
+---
+--- O handler anterior so e conhecido DEPOIS de hookmetamethod instalar o
+--- novo (e devolvido como valor de retorno), por isso e procurado de
+--- forma preguicosa.
+---
+--- Atencao: nao se pode chamar hookmetamethod uma segunda vez para "ver"
+--- o handler anterior - isso substituia o nosso hook por um dummy.
 local function installHookmetamethod()
 	local hookMetaMethod = executorApi("hookmetamethod")
 	if type(hookMetaMethod) ~= "function" then
 		return false
 	end
 	local getNameCallMethod = executorApi("getnamecallmethod")
-	local applied, old = pcall(function()
-		return hookMetaMethod(game, "__namecall", function(self, ...)
-			local method = nil
-			if type(getNameCallMethod) == "function" then
-				method = getNameCallMethod()
-			end
-			if method == nil then
-				return old(self, ...)
-			end
-			local args = table.pack(...)
-			local results = table.pack(old(self, ...))
-			local decision = handleNamecall(self, method, args, results)
-			if decision.handled then
-				return table.unpack(decision.results, 1, decision.results.n)
-			end
-			return table.unpack(results, 1, results.n)
+
+	-- o __namecall original, tirado ANTES de instalar (se o executor nao
+	-- devolver o handler anterior, e a unica fonte segura: depois de
+	-- instalar, o rawget devolveria o nosso proprio hook)
+	local original = nil
+	local mt = sharedMetatable()
+	if mt ~= nil then
+		local ok, value = pcall(function()
+			return rawget(mt, "__namecall")
 		end)
+		if ok then
+			original = value
+		end
+	end
+
+	local previous = nil
+	local applied = pcall(function()
+		previous = hookMetaMethod(game, "__namecall", makeHook(function()
+			return previous
+		end, getNameCallMethod))
 	end)
-	return applied == true
+	if not applied then
+		return false
+	end
+	if type(previous) ~= "function" then
+		previous = original
+	end
+	return type(previous) == "function"
 end
 
 --- Instala o hook de __namecall, preferindo o metodo manual.

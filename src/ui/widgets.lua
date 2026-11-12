@@ -38,7 +38,7 @@ local function label(parent, text, size, color, weight, xAlign)
 	t.Name = "Label"
 	t.BackgroundTransparency = 1
 	t.Size = UDim2.fromScale(1, 1)
-	t.Font = Theme.getFont(weight or "medium")
+	Theme.applyFont(t, weight or "medium")
 	t.Text = text
 	t.TextSize = size or 13
 	t.TextColor3 = color or Theme.colors.text
@@ -258,7 +258,7 @@ function Widgets.slider(parent, opts)
 	thumb.Parent = track
 	round(thumb, 8)
 
-	local thumbStroke = stroke(thumb, Theme.colors.violetBright, 2, 0.25)
+	stroke(thumb, Theme.colors.violetBright, 2, 0.25)
 
 	local value = opts.default or min
 	if State.get(key) ~= nil then

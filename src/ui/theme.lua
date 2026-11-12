@@ -210,8 +210,43 @@ function Theme.getFont(weight)
 		face = resolveFallbackFont(key)
 	end
 
+	if face == nil then
+		-- ultimo recurso: qualquer membro de Enum.Font serve
+		face = resolveFallbackFont("regular")
+	end
+
 	fontCache[key] = face
 	return face
+end
+
+--- Aplica uma fonte a um GuiObject.
+---
+--- A atribuicao de `.Font` e a unica que pode rebentar: um Font/FontFace
+--- construido numa versao do Roblox diferente da do executor da erro ao
+--- ser atribuido ("Unable to assign property Font"). Por isso a
+--- atribuicao e feita em pcall, com fallback para um membro de Enum.Font.
+function Theme.applyFont(guiObject, weight)
+	if guiObject == nil then
+		return nil
+	end
+	local font = Theme.getFont(weight)
+	if font ~= nil then
+		local ok = pcall(function()
+			guiObject.Font = font
+		end)
+		if ok then
+			return font
+		end
+	end
+
+	local fallback = Theme.fallbackFont[weight] or Theme.fallbackFont.regular
+	if fallback ~= nil then
+		pcall(function()
+			guiObject.Font = fallback
+		end)
+		return fallback
+	end
+	return nil
 end
 
 --- Membros de Enum.Font por peso (util para compatibilidade).

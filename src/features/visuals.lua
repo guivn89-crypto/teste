@@ -44,11 +44,22 @@ local lightingConnection = nil
 local originalLighting = nil
 local fogOriginal = nil
 
+-- contador de frames do ESP: serve para saber que drawings foram
+-- desenhados neste frame (e esconder os que ficaram para tras, quando o
+-- jogador morre ou sai de cena)
+local espFrame = 0
+
 local function camera()
-	return Workspace and Workspace.CurrentCamera
+	if Workspace == nil then
+		return nil
+	end
+	return Workspace.CurrentCamera
 end
 
 local function isEnemy(player)
+	if Players == nil then
+		return false
+	end
 	local localPlayer = Players.LocalPlayer
 	return player ~= nil and player ~= localPlayer
 end
@@ -62,9 +73,30 @@ local enemyBuffer = {}
 local enemyCount = 0
 local stateCache = {} -- character -> { humanoid, head, root }
 
+-- Cache da lista de jogadores: Players:GetPlayers() aloca uma tabela nova
+-- em cada chamada, e o loop do ESP corre a cada frame. A lista e
+-- refrescada de tempos em tempos (250 ms) em vez de 60 vezes por segundo.
+local playerCache = {}
+local playerCacheTime = 0
+local PLAYER_CACHE_TTL = 0.25
+
+local function playerList()
+	local now = os.clock()
+	if now - playerCacheTime >= PLAYER_CACHE_TTL then
+		playerCacheTime = now
+		local ok, list = pcall(function()
+			return Players:GetPlayers()
+		end)
+		if ok and type(list) == "table" then
+			playerCache = list
+		end
+	end
+	return playerCache
+end
+
 local function enemyStates()
 	enemyCount = 0
-	for _, player in ipairs(Players:GetPlayers()) do
+	for _, player in ipairs(playerList()) do
 		if isEnemy(player) and player.Character then
 			local character = player.Character
 			local cached = stateCache[character]
@@ -169,6 +201,7 @@ local function drawingsFor(player)
 		lastNameY = nil,
 		lastName = nil,
 		lastPercent = nil,
+		seenFrame = nil,
 	}
 	drawings[player] = record
 	return record
@@ -200,6 +233,22 @@ local function pruneDrawings()
 	end
 end
 
+--- Esconde todos os elementos de desenho de um jogador.
+local function hideRecord(record)
+	if record == nil then
+		return
+	end
+	if record.box then
+		record.box.Visible = false
+	end
+	if record.name then
+		record.name.Visible = false
+	end
+	if record.health then
+		record.health.Visible = false
+	end
+end
+
 --- Desenha o ESP de um jogador a partir da posicao do Head e do Root.
 local function drawPlayer(state)
 	local cam = camera()
@@ -208,13 +257,12 @@ local function drawPlayer(state)
 	end
 
 	local record = drawingsFor(state.player)
+	record.seenFrame = espFrame
 	local headPoint = cam:WorldToViewportPoint(state.head.Position)
 	local rootPoint = cam:WorldToViewportPoint(state.root.Position)
 
 	if headPoint.Z <= 0 then
-		if record.box then record.box.Visible = false end
-		if record.name then record.name.Visible = false end
-		if record.health then record.health.Visible = false end
+		hideRecord(record)
 		return
 	end
 
@@ -347,18 +395,45 @@ local function clearTracked()
 	tracked = {}
 end
 
+--- Limpa as entradas de personagens que ja foram destruidos (respawn).
+--- Sem isto a tabela `tracked` cresce a cada morte e os highlights
+--- antigos ficam no mundo ate ao proximo cleanup.
+local function pruneTracked()
+	for character, entry in pairs(tracked) do
+		if character == nil or character.Parent == nil then
+			if entry.highlight and entry.highlight.Parent then
+				entry.highlight:Destroy()
+			end
+			if entry.billboard and entry.billboard.Parent then
+				entry.billboard:Destroy()
+			end
+			tracked[character] = nil
+		end
+	end
+end
+
 --- Um frame de ESP.
 local function espStep()
 	if not config.esp then
 		return
 	end
+	espFrame = espFrame + 1
 	pruneDrawings()
+	pruneTracked()
 
 	local list, count = enemyStates()
 
 	if hasDrawing then
 		for index = 1, count do
 			drawPlayer(list[index])
+		end
+		-- os drawings que nao foram desenhados neste frame (o jogador
+		-- morreu ou deixou de estar visivel) sao escondidos: sem isto
+		-- a caixa ficava parada no ar, no sitio onde o jogador morreu
+		for _, record in pairs(drawings) do
+			if record.seenFrame ~= espFrame then
+				hideRecord(record)
+			end
 		end
 		return
 	end
@@ -442,6 +517,9 @@ local function captureLighting()
 	if originalLighting then
 		return
 	end
+	if Lighting == nil then
+		return
+	end
 	originalLighting = {
 		clockTime = Lighting.ClockTime,
 		brightness = Lighting.Brightness,
@@ -455,6 +533,10 @@ local function restoreLighting()
 	if not originalLighting then
 		return
 	end
+	if Lighting == nil then
+		originalLighting = nil
+		return
+	end
 	Lighting.ClockTime = originalLighting.clockTime
 	Lighting.Brightness = originalLighting.brightness
 	Lighting.Ambient = originalLighting.ambient
@@ -465,6 +547,9 @@ end
 
 --- Reaplica os valores: o FSurv reescreve o Lighting a cada ciclo de dia.
 local function lightingStep()
+	if Lighting == nil then
+		return
+	end
 	if config.fullbright then
 		Lighting.ClockTime = 14
 		Lighting.Brightness = 3
@@ -534,7 +619,7 @@ end
 function VisualFeatures.setBrightness(value)
 	config.brightness = value
 	captureLighting()
-	if not config.fullbright then
+	if not config.fullbright and Lighting ~= nil then
 		Lighting.Brightness = value
 	end
 end

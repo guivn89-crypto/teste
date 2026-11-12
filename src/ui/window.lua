@@ -65,7 +65,7 @@ function Window.create(screenGui, opts)
 	window.Parent = root
 	round(window, Theme.metrics.radiusLg)
 
-	local windowStroke = stroke(window, Theme.colors.glassStroke, 1, 0.25)
+	stroke(window, Theme.colors.glassStroke, 1, 0.25)
 	local windowShadow = Instance.new("UIStroke")
 	windowShadow.Color = Theme.colors.violetDeep
 	windowShadow.Thickness = 6
@@ -218,7 +218,7 @@ function Window.create(screenGui, opts)
 	status.BorderSizePixel = 0
 	status.Parent = chrome
 	round(status, 11)
-	local statusStroke = stroke(status, Theme.colors.violetBright, 1, 0.5)
+	stroke(status, Theme.colors.violetBright, 1, 0.5)
 
 	local statusDot = Instance.new("Frame")
 	statusDot.Size = UDim2.fromOffset(5, 5)
@@ -491,10 +491,20 @@ function Window.create(screenGui, opts)
 		local delta = input.Position - dragStart
 		local size = window.AbsoluteSize
 		local parentSize = root.AbsoluteSize
+		-- A janela tem AnchorPoint no centro (0.5, 0.5), portanto a
+		-- posicao e o CENTRO da janela, nao o canto. Os limites tem de
+		-- ter em conta metade do tamanho, senao a janela pode sair meio
+		-- ecra e deixa de ser arrastavel para o lado.
+		local halfW = size.X / 2
+		local halfH = size.Y / 2
 		local originX = dragOrigin.X.Scale * parentSize.X + dragOrigin.X.Offset
 		local originY = dragOrigin.Y.Scale * parentSize.Y + dragOrigin.Y.Offset
-		local x = math.clamp(originX + delta.X, 0, math.max(parentSize.X - size.X, 0))
-		local y = math.clamp(originY + delta.Y, 0, math.max(parentSize.Y - size.Y, 0))
+		local minX = math.min(halfW, parentSize.X / 2)
+		local minY = math.min(halfH, parentSize.Y / 2)
+		local maxX = math.max(parentSize.X - halfW, minX)
+		local maxY = math.max(parentSize.Y - halfH, minY)
+		local x = math.clamp(originX + delta.X, minX, maxX)
+		local y = math.clamp(originY + delta.Y, minY, maxY)
 		window.Position = UDim2.fromOffset(x, y)
 	end
 
@@ -502,7 +512,19 @@ function Window.create(screenGui, opts)
 		dragging = false
 	end
 
+	-- O botao de fechar esta dentro da barra: sem esta guarda, clicar
+	-- nele iniciava tambem o drag (o InputBegan do filho corre antes do
+	-- do pai, por isso a flag e consumida aqui).
+	local suppressDrag = false
+	closeBtn.InputBegan:Connect(function()
+		suppressDrag = true
+	end)
+
 	chrome.InputBegan:Connect(function(input)
+		if suppressDrag then
+			suppressDrag = false
+			return
+		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			beginDrag(input)
 		end
@@ -535,7 +557,7 @@ function Window.create(screenGui, opts)
 	fab.Parent = screenGui
 	round(fab, 26)
 
-	local fabStroke = stroke(fab, Theme.colors.violetBright, 1.5, 0.15)
+	stroke(fab, Theme.colors.violetBright, 1.5, 0.15)
 	local fabShadow = Instance.new("UIStroke")
 	fabShadow.Color = Theme.colors.violet
 	fabShadow.Thickness = 8

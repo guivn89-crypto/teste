@@ -50,7 +50,6 @@ local config = {
 
 -- alvo actual (reutilizado, sem alocacoes por frame)
 local target = nil
-local targetAngle = 180
 local expanded = {} -- character -> { parts = {...}, sizes = {...} }
 local highlights = {} -- character -> Highlight
 local renderConnection = nil
@@ -62,7 +61,10 @@ local noiseOffset = { x = 0, y = 0, z = 0 }
 -- ------------------------------------------------------------------- alvo
 
 local function camera()
-	return Workspace and Workspace.CurrentCamera
+	if Workspace == nil then
+		return nil
+	end
+	return Workspace.CurrentCamera
 end
 
 --- Inimigos vivos.
@@ -74,7 +76,56 @@ local enemyBuffer = {}
 local enemyCount = 0
 local enemyState = {} -- character -> { humanoid, head }
 
+--- Limpa o cache de personagens destruidos (respawn).
+---
+--- Sem isto, `enemyState`, `expanded` e `highlights` crescem a cada morte:
+--- o personagem novo e outra chave, e o antigo nunca sai. Em partidas
+--- longas isso e uma fuga de memoria real.
+---
+--- Ao limpar, o tamanho e a colisao das partes sao restaurados (o
+--- personagem ja morreu, mas o rigor nao e deixar o modelo com a
+--- hitbox expandida).
+local pruneCounter = 0
+
+local function pruneStates()
+	pruneCounter = pruneCounter + 1
+	if pruneCounter < 30 then
+		return
+	end
+	pruneCounter = 0
+
+	for character in pairs(enemyState) do
+		if character == nil or character.Parent == nil then
+			enemyState[character] = nil
+
+			local record = expanded[character]
+			if record ~= nil then
+				for index = 1, #record.parts do
+					local part = record.parts[index]
+					local size = record.baseSizes[part]
+					if part.Parent and size then
+						part.Size = size
+					end
+					if part.Parent and record.collide[part] ~= nil then
+						part.CanCollide = record.collide[part]
+					end
+				end
+				expanded[character] = nil
+			end
+
+			local highlight = highlights[character]
+			if highlight ~= nil then
+				if highlight.Parent then
+					highlight:Destroy()
+				end
+				highlights[character] = nil
+			end
+		end
+	end
+end
+
 local function enemyStates()
+	pruneStates()
 	enemyCount = 0
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player ~= Players.LocalPlayer then
@@ -182,7 +233,12 @@ end
 -- --------------------------------------------------------------- silent aim
 
 --- Reescreve os argumentos de um raycast para o Head do alvo.
---- @return boolean handled, table args
+---
+--- O handler devolve (true, "args", newArgs): o hook executa entao a
+--- chamada original com os argumentos novos. (Devolver os argumentos
+--- como se fossem o resultado da chamada devolvia um Vector3 ao jogo
+--- onde ele esperava um RaycastResult.)
+--- @return boolean handled, string mode, table args
 local function rewriteAim(self, method, args)
 	if not config.silentAim then
 		return false
@@ -210,6 +266,7 @@ local function rewriteAim(self, method, args)
 	for index = 1, args.n do
 		newArgs[index] = args[index]
 	end
+	newArgs.n = args.n
 
 	if method == "Raycast" then
 		-- Raycast(origin, direction, params)
@@ -223,7 +280,7 @@ local function rewriteAim(self, method, args)
 			return false
 		end
 		newArgs[2] = delta.Unit * direction.Magnitude
-		return true, newArgs
+		return true, "args", newArgs
 	end
 
 	-- FindPartOnRayWithIgnoreList(ray, ignoreList)
@@ -248,7 +305,7 @@ local function rewriteAim(self, method, args)
 		end
 	end
 	newArgs[2] = filtered
-	return true, newArgs
+	return true, "args", newArgs
 end
 
 function Combat.setSilentAim(enabled)
@@ -315,7 +372,6 @@ local HITBOX_PARTS = { "HumanoidRootPart", "Head", "UpperTorso", "Torso" }
 -- por character. Sem isto, o loop de render alocava varios Vector3 por
 -- inimigo e por frame.
 local ZERO_VELOCITY = Vector3.new(0, 0, 0)
-local lastHitboxScale = nil
 
 expandCharacter = function(character)
 	local record = expanded[character]
@@ -323,7 +379,10 @@ expandCharacter = function(character)
 		-- baseSizes guarda o tamanho ORIGINAL da parte: e a partir dele
 		-- que o tamanho expandido e calculado, senao a escala ia
 		-- multiplicar-se a cada mudanca de slider
-		record = { parts = {}, baseSizes = {}, collide = {}, scale = nil }
+		-- targetSizes guarda o tamanho JA EXPANDIDO: evita alocar um
+		-- Vector3 novo por parte e por frame (60 alocacoes/s por inimigo
+		-- no mobile)
+		record = { parts = {}, baseSizes = {}, targetSizes = {}, collide = {}, scale = nil }
 		expanded[character] = record
 	end
 
@@ -340,21 +399,33 @@ expandCharacter = function(character)
 	end
 
 	-- a escala mudou? entao recalcula os tamanhos a partir do original
-	if record.scale ~= config.hitboxScale then
-		record.scale = config.hitboxScale
-		lastHitboxScale = config.hitboxScale
+	local scale = config.hitboxScale
+	if record.scale ~= scale then
+		record.scale = scale
+		record.targetSizes = {}
 	end
 
-	local scale = config.hitboxScale
 	local parts = record.parts
 	for index = 1, #parts do
 		local part = parts[index]
 		local size = record.baseSizes[part]
 		if size ~= nil and part.Parent ~= nil then
-			part.Size = Vector3.new(size.X * scale, size.Y * scale, size.Z * scale)
+			local target = record.targetSizes[part]
+			if target == nil then
+				target = Vector3.new(size.X * scale, size.Y * scale, size.Z * scale)
+				record.targetSizes[part] = target
+			end
+			-- so escreve se o tamanho mudou: o jogo pode repor o tamanho
+			-- original, mas nao vale a pena escrever quando ja esta certo
+			local current = part.Size
+			if current.X ~= target.X or current.Y ~= target.Y or current.Z ~= target.Z then
+				part.Size = target
+			end
 			-- a colisao e desligada: uma hitbox maior empurraria o
 			-- personagem pela fisica (e e o que o "voar" no ar)
-			part.CanCollide = false
+			if part.CanCollide then
+				part.CanCollide = false
+			end
 		end
 	end
 end
@@ -521,11 +592,42 @@ function Combat.isWorkspace(instance)
 end
 
 --- O valor e um Vector3?
+---
+--- Atencao: no Roblox um Vector3 NAO e uma tabela. `type(Vector3.new())`
+--- devolve "vector" (as versoes mais recentes do motor) ou "userdata" (as
+--- mais antigas) - nunca "table". Um teste `type(v) == "table"` passava
+--- nos testes (onde o Vector3 e uma tabela) e falhava no executor, com o
+--- silent aim silenciosamente desligado.
 function Combat.isVector3(value)
-	if type(value) ~= "table" then
+	if value == nil then
 		return false
 	end
-	return type(value.X) == "number" and type(value.Y) == "number" and type(value.Z) == "number"
+	local valueType = type(value)
+	if valueType == "table" then
+		return type(value.X) == "number"
+			and type(value.Y) == "number"
+			and type(value.Z) == "number"
+	end
+	if valueType == "vector" or valueType == "userdata" then
+		-- leitura defensiva: o valor pode ser outro userdata
+		local okX, x = pcall(function()
+			return value.X
+		end)
+		if not okX or type(x) ~= "number" then
+			return false
+		end
+		local okY, y = pcall(function()
+			return value.Y
+		end)
+		if not okY or type(y) ~= "number" then
+			return false
+		end
+		local okZ, z = pcall(function()
+			return value.Z
+		end)
+		return okZ and type(z) == "number"
+	end
+	return false
 end
 
 -- ------------------------------------------------------------------- cleanup

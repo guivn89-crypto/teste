@@ -36,6 +36,23 @@ function Vector2.new(x, y)
 end
 Vector2.zero = Vector2.new(0, 0)
 
+-- aritmetica de Vector2 (o motor suporta: e o que o drag da janela usa)
+function Vector2.__sub(a, b)
+	return Vector2.new(a.X - b.X, a.Y - b.Y)
+end
+function Vector2.__add(a, b)
+	return Vector2.new(a.X + b.X, a.Y + b.Y)
+end
+function Vector2.__mul(a, b)
+	if type(b) == "number" then
+		return Vector2.new(a.X * b, a.Y * b)
+	end
+	return Vector2.new(a.X * b.X, a.Y * b.Y)
+end
+function Vector2.__tostring(self)
+	return string.format("%g, %g", self.X, self.Y)
+end
+
 local Vector3 = {}
 function Vector3.new(x, y, z)
 	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, Vector3)
@@ -443,6 +460,235 @@ end
 local Instance = {}
 Instance.__index = Instance
 
+-- A metatable partilhada por todas as instances (como no Roblox): o
+-- __namecall vive nela e e onde o hook manual e instalado.
+-- Declarada aqui porque os validadores de baixo precisam dela.
+local SharedMeta = {}
+
+-- Propriedades validas por classe.
+--
+-- O motor real lanca "X is not a valid member of Frame" quando se
+-- atribui uma propriedade que a classe nao tem (ex: GroupTransparency num
+-- Frame - so existe no CanvasGroup). O mock tem de reproduzir isso,
+-- senao o codigo passa nos testes e rebenta no executor.
+local BASE_PROPERTIES = {
+	ClassName = true,
+	Name = true,
+	Parent = true,
+	Children = true,
+	Attributes = true,
+	Visible = true,
+	ZIndex = true,
+	LayoutOrder = true,
+	Position = true,
+	Size = true,
+	AnchorPoint = true,
+	Rotation = true,
+	BackgroundColor3 = true,
+	BackgroundTransparency = true,
+	BorderSizePixel = true,
+	ClipsDescendants = true,
+	Active = true,
+	Selectable = true,
+	Interactable = true,
+	AbsolutePosition = true,
+	AbsoluteSize = true,
+}
+
+local TEXT_PROPERTIES = {
+	Font = true,
+	Text = true,
+	TextSize = true,
+	TextColor3 = true,
+	TextTransparency = true,
+	TextStrokeColor3 = true,
+	TextStrokeTransparency = true,
+	TextScaled = true,
+	TextWrapped = true,
+	RichText = true,
+	TextXAlignment = true,
+	TextYAlignment = true,
+	TextTruncate = true,
+	AutomaticSize = true,
+}
+
+local CLASS_PROPERTIES = {
+	Frame = {},
+	CanvasGroup = { GroupTransparency = true },
+	ScrollingFrame = { GroupTransparency = true, ScrollPosition = true, CanvasSize = true },
+	TextLabel = TEXT_PROPERTIES,
+	TextButton = {
+		Font = true,
+		Text = true,
+		TextSize = true,
+		TextColor3 = true,
+		TextTransparency = true,
+		TextStrokeColor3 = true,
+		TextStrokeTransparency = true,
+		TextScaled = true,
+		TextWrapped = true,
+		RichText = true,
+		TextXAlignment = true,
+		TextYAlignment = true,
+		TextTruncate = true,
+		AutomaticSize = true,
+		AutoButtonColor = true,
+		Modal = true,
+		Style = true,
+	},
+	ImageLabel = {
+		Image = true,
+		ImageColor3 = true,
+		ImageTransparency = true,
+		ScaleType = true,
+		SliceCenter = true,
+		SliceScale = true,
+	},
+	UICorner = { CornerRadius = true },
+	UIStroke = { Color = true, Thickness = true, Transparency = true, ApplyStrokeMode = true },
+	UIGradient = { Color = true, Transparency = true, Rotation = true, Offset = true },
+	UIScale = { Scale = true },
+	UIListLayout = {
+		SortOrder = true,
+		Padding = true,
+		VerticalAlignment = true,
+		HorizontalAlignment = true,
+		FillDirection = true,
+	},
+	UIPadding = {
+		PaddingLeft = true,
+		PaddingRight = true,
+		PaddingTop = true,
+		PaddingBottom = true,
+	},
+	Highlight = {
+		Adornee = true,
+		FillColor = true,
+		FillTransparency = true,
+		OutlineColor = true,
+		OutlineTransparency = true,
+		DepthMode = true,
+		Enabled = true,
+	},
+	BillboardGui = {
+		Adornee = true,
+		Size = true,
+		StudsOffset = true,
+		AlwaysOnTop = true,
+		MaxDistance = true,
+		Enabled = true,
+		LightInfluence = true,
+		Brightness = true,
+	},
+	ScreenGui = {
+		ResetOnSpawn = true,
+		IgnoreGuiInset = true,
+		DisplayOrder = true,
+		ZIndexBehavior = true,
+		Enabled = true,
+		DisplayDistance = true,
+	},
+	Humanoid = {
+		Health = true,
+		MaxHealth = true,
+		WalkSpeed = true,
+		JumpPower = true,
+		JumpHeight = true,
+		PlatformStand = true,
+		AutoRotate = true,
+		Sit = true,
+	},
+	BasePart = {
+		Position = true,
+		Size = true,
+		Transparency = true,
+		CanCollide = true,
+		Anchored = true,
+		CFrame = true,
+		AssemblyLinearVelocity = true,
+		AssemblyAngularVelocity = true,
+		Color = true,
+		Material = true,
+		Mass = true,
+		Velocity = true,
+		Shape = true,
+	},
+}
+
+--- A propriedade existe nesta classe?
+--- (classes sem lista aceitao tudo: sao servicos e modelos)
+local function propertyAllowed(className, key)
+	local props = CLASS_PROPERTIES[className]
+	if props == nil then
+		return true
+	end
+	if BASE_PROPERTIES[key] then
+		return true
+	end
+	return props[key] == true
+end
+
+-- Estado dos objectos: vive numa tabela separada, para que TODA escrita
+-- passe pelo __newindex (e possa ser validada). No motor real o mesmo
+-- acontece: a instancia e userdata e o motor valida cada atribuicao.
+local STATE = setmetatable({}, { __mode = "k" })
+
+local function stateOf(self)
+	local state = STATE[self]
+	if state == nil then
+		state = {}
+		STATE[self] = state
+	end
+	return state
+end
+
+--- Le um campo do objecto (equivalente a rawget no motor real).
+local function field(self, key)
+	local state = STATE[self]
+	if state == nil then
+		return nil
+	end
+	return state[key]
+end
+
+--- O objecto e uma instance do mock?
+local function isInstance(value)
+	if type(value) ~= "table" then
+		return false
+	end
+	local meta = getmetatable(value)
+	return meta == SharedMeta
+end
+
+--- O contentor serve para receber um ScreenGui?
+---
+--- No motor real, um ScreenGui criado em runtime so e desenhado se
+--- estiver dentro de CoreGui, PlayerGui ou StarterGui (ou de um
+--- descendente). Uma pasta solta na Camera deixaria o menu invisivel.
+local GUI_HOSTS = {
+	CoreGui = true,
+	PlayerGui = true,
+	StarterGui = true,
+}
+
+local function isGuiHost(value)
+	local current = value
+	local guard = 0
+	while current ~= nil and guard < 16 do
+		guard = guard + 1
+		if isInstance(current) then
+			local className = field(current, "ClassName")
+			if GUI_HOSTS[className] then
+				return true
+			end
+			current = field(current, "Parent")
+		else
+			return false
+		end
+	end
+	return false
+end
+
 local created = 0
 
 -- Metatable partilhada, como no Roblox: todas as instances usam a mesma e
@@ -461,8 +707,6 @@ local RAW = {}
 -- currentNameCall e o metodo em curso, o equivalente ao getnamecallmethod()
 -- do executor.
 local currentNameCall = { value = nil }
-
-local SharedMeta = {}
 
 -- __index delega na classe (Instance). Instance.__index e uma funcao de
 -- lookup, por isso a delegacao tem de a invocar (e nao usar a tabela).
@@ -492,115 +736,118 @@ SharedMeta.__namecall = sharedNamecall
 
 
 function Instance.new(className, parent)
-	local self = setmetatable({
-		ClassName = className,
-		Name = className,
-		Children = {},
-		Attributes = {},
-		_listeners = {},
-	}, Instance)
-	-- Parent nao e inicializado de proposito: se a chave existisse, o
-	-- __newindex nunca seria chamado e o objeto nunca entraria na lista
-	-- de filhos do pai.
-	-- No Roblox todas as instances partilham a mesma metatable, e e
-	-- nela que o __namecall vive (e onde o hook manual e instalado).
-	-- O mock reproduz isso: SharedMeta e a metatable real das instances.
-	if SharedMeta ~= nil then
-		setmetatable(self, SharedMeta)
-	end
+	local self = setmetatable({}, SharedMeta)
+	local state = stateOf(self)
+	state.ClassName = className
+	state.Name = className
+	state.Children = {}
+	state.Attributes = {}
+	state._listeners = {}
 
 	if className == "TextLabel" or className == "TextButton" then
-		self.Text = ""
-		self.TextSize = 14
-		self.TextColor3 = Color3.fromRGB(255, 255, 255)
-		self.TextXAlignment = enumItem("Left", 0)
-		self.TextYAlignment = enumItem("Center", 0)
-		self.TextTruncate = enumItem("None", 0)
-		self.TextTransparency = 0
-		self.TextStrokeTransparency = 1
-		self.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-		self.Font = Font.Gotham
-		self.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-		self.BackgroundTransparency = 1
-		self.BorderSizePixel = 0
-		self.Size = UDim2.fromScale(1, 1)
-		self.Position = UDim2.fromScale(0, 0)
-		self.AnchorPoint = Vector2.new(0, 0)
-		self.ZIndex = 1
-		self.LayoutOrder = 0
-		self.TextWrapped = false
-		self.RichText = false
-		self.AutoButtonColor = true
-	elseif className == "Frame" or className == "CanvasGroup" or className == "ScrollingFrame" then
-		self.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-		self.BackgroundTransparency = 0
-		self.BorderSizePixel = 0
-		self.Size = UDim2.fromScale(1, 1)
-		self.Position = UDim2.fromScale(0, 0)
-		self.AnchorPoint = Vector2.new(0, 0)
-		self.ZIndex = 1
-		self.ClipsDescendants = false
-		self.GroupTransparency = 0
-		self.LayoutOrder = 0
-		self.Visible = true
+		state.Text = ""
+		state.TextSize = 14
+		state.TextColor3 = Color3.fromRGB(255, 255, 255)
+		state.TextXAlignment = enumItem("Left", 0)
+		state.TextYAlignment = enumItem("Center", 0)
+		state.TextTruncate = enumItem("None", 0)
+		state.TextTransparency = 0
+		state.TextStrokeTransparency = 1
+		state.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+		state.Font = Font.Gotham
+		state.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		state.BackgroundTransparency = 1
+		state.BorderSizePixel = 0
+		state.Size = UDim2.fromScale(1, 1)
+		state.Position = UDim2.fromScale(0, 0)
+		state.AnchorPoint = Vector2.new(0, 0)
+		state.ZIndex = 1
+		state.LayoutOrder = 0
+		state.TextWrapped = false
+		state.RichText = false
+		state.AutoButtonColor = true
+	elseif className == "Frame" or className == "ScrollingFrame" then
+		state.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		state.BackgroundTransparency = 0
+		state.BorderSizePixel = 0
+		state.Size = UDim2.fromScale(1, 1)
+		state.Position = UDim2.fromScale(0, 0)
+		state.AnchorPoint = Vector2.new(0, 0)
+		state.ZIndex = 1
+		state.ClipsDescendants = false
+		state.LayoutOrder = 0
+		state.Visible = true
+	elseif className == "CanvasGroup" then
+		state.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		state.BackgroundTransparency = 0
+		state.BorderSizePixel = 0
+		state.Size = UDim2.fromScale(1, 1)
+		state.Position = UDim2.fromScale(0, 0)
+		state.AnchorPoint = Vector2.new(0, 0)
+		state.ZIndex = 1
+		state.ClipsDescendants = false
+		state.LayoutOrder = 0
+		state.Visible = true
+		-- GroupTransparency so existe no CanvasGroup
+		state.GroupTransparency = 0
 	elseif className == "ImageLabel" then
-		self.Image = ""
-		self.ImageTransparency = 0
-		self.BackgroundTransparency = 1
-		self.BorderSizePixel = 0
-		self.Size = UDim2.fromScale(1, 1)
-		self.Position = UDim2.fromScale(0, 0)
-		self.ZIndex = 1
+		state.Image = ""
+		state.ImageTransparency = 0
+		state.BackgroundTransparency = 1
+		state.BorderSizePixel = 0
+		state.Size = UDim2.fromScale(1, 1)
+		state.Position = UDim2.fromScale(0, 0)
+		state.ZIndex = 1
 	elseif className == "UICorner" then
-		self.CornerRadius = UDim.new(0, 0)
+		state.CornerRadius = UDim.new(0, 0)
 	elseif className == "UIStroke" then
-		self.Color = Color3.fromRGB(255, 255, 255)
-		self.Thickness = 1
-		self.Transparency = 0
-		self.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		state.Color = Color3.fromRGB(255, 255, 255)
+		state.Thickness = 1
+		state.Transparency = 0
+		state.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	elseif className == "UIGradient" then
-		self.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 0, 0))
-		self.Transparency = NumberSequence.new(0, 1)
-		self.Rotation = 0
-		self.Offset = Vector2.new(0, 0)
+		state.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 0, 0))
+		state.Transparency = NumberSequence.new(0, 1)
+		state.Rotation = 0
+		state.Offset = Vector2.new(0, 0)
 	elseif className == "UIScale" then
-		self.Scale = 1
+		state.Scale = 1
 	elseif className == "UIListLayout" then
-		self.SortOrder = Enum.SortOrder.LayoutOrder
-		self.Padding = UDim.new(0, 0)
-		self.VerticalAlignment = Enum.VerticalAlignment.Top
-		self.HorizontalAlignment = Enum.HorizontalAlignment.Left
+		state.SortOrder = Enum.SortOrder.LayoutOrder
+		state.Padding = UDim.new(0, 0)
+		state.VerticalAlignment = Enum.VerticalAlignment.Top
+		state.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	elseif className == "Highlight" then
-		self.FillTransparency = 0.5
-		self.OutlineTransparency = 0
-		self.DepthMode = Enum.HighlightDepthMode.Occluded
-		self.Enabled = true
+		state.FillTransparency = 0.5
+		state.OutlineTransparency = 0
+		state.DepthMode = Enum.HighlightDepthMode.Occluded
+		state.Enabled = true
 	elseif className == "BillboardGui" then
-		self.Size = UDim2.fromOffset(100, 100)
-		self.StudsOffset = Vector3.new(0, 0, 0)
-		self.AlwaysOnTop = false
-		self.Enabled = true
-		self.MaxDistance = 0
+		state.Size = UDim2.fromOffset(100, 100)
+		state.StudsOffset = Vector3.new(0, 0, 0)
+		state.AlwaysOnTop = false
+		state.Enabled = true
+		state.MaxDistance = 0
 	elseif className == "BloomEffect" then
-		self.Intensity = 0
-		self.Size = 0
-		self.Threshold = 0
+		state.Intensity = 0
+		state.Size = 0
+		state.Threshold = 0
 	elseif className == "Humanoid" then
-		self.Health = 100
-		self.MaxHealth = 100
-		self.WalkSpeed = 16
-		self.JumpPower = 50
+		state.Health = 100
+		state.MaxHealth = 100
+		state.WalkSpeed = 16
+		state.JumpPower = 50
 	elseif className == "BasePart" or className == "Part" then
-		self.Position = Vector3.new(0, 0, 0)
-		self.Size = Vector3.new(2, 2, 1)
-		self.Transparency = 0
-		self.CanCollide = true
-		self.Anchored = false
-		self.CFrame = CFrame.new(0, 0, 0)
-		self.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-		self.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+		state.Position = Vector3.new(0, 0, 0)
+		state.Size = Vector3.new(2, 2, 1)
+		state.Transparency = 0
+		state.CanCollide = true
+		state.Anchored = false
+		state.CFrame = CFrame.new(0, 0, 0)
+		state.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		state.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
 	elseif className == "Folder" then
-		self.Visible = true
+		state.Visible = true
 	end
 
 	created = created + 1
@@ -611,14 +858,14 @@ function Instance.new(className, parent)
 end
 
 function Instance:Destroy()
-	local parent = rawget(self, "Parent")
+	local parent = field(self, "Parent")
 	if parent then
 		self.Parent = nil
 	end
-	for _, child in ipairs(self.Children) do
+	for _, child in ipairs(field(self, "Children") or {}) do
 		child.Parent = nil
 	end
-	self.Children = {}
+	stateOf(self).Children = {}
 end
 
 -- Quando existe um hook de __namecall instalado, as chamadas de metodo
@@ -632,7 +879,7 @@ end
 -- Os metodos "crus" (sem passar pelo hook), para o hook nao recursar.
 
 local function callNamecall(self, method, ...)
-	local hook = rawget(self, "__namecall_hook")
+	local hook = field(self, "__namecall_hook")
 	if hook == nil then
 		-- hook manual: o __namecall vive na metatable partilhada
 		local meta = getmetatable(self)
@@ -651,13 +898,13 @@ local function callNamecall(self, method, ...)
 end
 
 function RAW.GetChildren(self)
-	return self.Children
+	return field(self, "Children") or {}
 end
 
 function RAW.GetDescendants(self)
 	local out = {}
 	local function walk(node)
-		for _, child in ipairs(node.Children) do
+		for _, child in ipairs(field(node, "Children") or {}) do
 			table.insert(out, child)
 			walk(child)
 		end
@@ -683,8 +930,8 @@ function Instance:GetDescendants()
 end
 
 function RAW.FindFirstChildOfClass(self, className)
-	for _, child in ipairs(self.Children) do
-		if child.ClassName == className then
+	for _, child in ipairs(field(self, "Children") or {}) do
+		if field(child, "ClassName") == className then
 			return child
 		end
 	end
@@ -692,8 +939,8 @@ function RAW.FindFirstChildOfClass(self, className)
 end
 
 function RAW.FindFirstChild(self, name)
-	for _, child in ipairs(self.Children) do
-		if child.Name == name then
+	for _, child in ipairs(field(self, "Children") or {}) do
+		if field(child, "Name") == name then
 			return child
 		end
 	end
@@ -785,30 +1032,38 @@ end
 -- indexacao: eventos devolvem o sinal do objecto, o resto vem da classe
 
 local function detachFromParent(self)
-	local parent = rawget(self, "Parent")
-	if parent and type(parent) == "table" and parent.Children then
-		for i, child in ipairs(parent.Children) do
-			if child == self then
-				table.remove(parent.Children, i)
-				break
+	local parent = field(self, "Parent")
+	if parent and isInstance(parent) then
+		local children = field(parent, "Children")
+		if children then
+			for i, child in ipairs(children) do
+				if child == self then
+					table.remove(children, i)
+					break
+				end
 			end
 		end
 	end
 end
 
 local function attachToParent(self, parent)
-	if parent and type(parent) == "table" and parent.Children then
-		table.insert(parent.Children, self)
+	if parent and isInstance(parent) then
+		local children = field(parent, "Children")
+		if children == nil then
+			children = {}
+			stateOf(parent).Children = children
+		end
+		table.insert(children, self)
 	end
 end
 
 Instance.__index = function(self, key)
 	-- os sinais vem primeiro: _signals e um campo interno
 	if eventSet[key] then
-		local signal = rawget(self, "_signals")
+		local signal = field(self, "_signals")
 		if not signal then
 			signal = {}
-			rawset(self, "_signals", signal)
+			stateOf(self)._signals = signal
 		end
 		if not signal[key] then
 			signal[key] = makeEventSignal(self, key)
@@ -816,7 +1071,7 @@ Instance.__index = function(self, key)
 		return signal[key]
 	end
 	-- campos proprios da instance (Children, Attributes, ClassName, ...)
-	local own = rawget(self, key)
+	local own = field(self, key)
 	if own ~= nil then
 		return own
 	end
@@ -825,27 +1080,48 @@ end
 
 --- Escrever .Parent move o objecto entre listas de filhos (como no Roblox).
 Instance.__newindex = function(self, key, value)
+	local className = field(self, "ClassName")
+
+	-- o motor valida a propriedade: "X is not a valid member of Frame"
+	if not propertyAllowed(className, key) then
+		local instanceName = field(self, "Name")
+		error(string.format(
+			"%s is not a valid member of %s %q",
+			tostring(key),
+			tostring(className),
+			tostring(instanceName)
+		), 2)
+	end
+
 	if key == "Parent" then
-		local previous = rawget(self, "Parent")
+		-- um ScreenGui so e desenhado dentro de CoreGui/PlayerGui/StarterGui
+		if className == "ScreenGui" and value ~= nil and not isGuiHost(value) then
+			error("ScreenGui.Parent must be a CoreGui, PlayerGui or StarterGui", 2)
+		end
+		local previous = field(self, "Parent")
 		if previous ~= value then
 			if previous ~= nil then
 				detachFromParent(self)
 			end
-			rawset(self, "Parent", value)
+			stateOf(self).Parent = value
 			if value ~= nil then
 				attachToParent(self, value)
 			end
 		end
 		return
 	end
-	rawset(self, key, value)
+	stateOf(self)[key] = value
 end
 
 --- Dispara um evento no objecto (usado pelo mock de input).
+---
+--- No Roblox os callbacks recebem SO o InputObject (nao a instancia):
+---     frame.InputBegan:Connect(function(input) ... end)
+--- Passar a instancia como primeiro argumento mudava o codigo testado.
 function Instance:fire(eventName, ...)
-	local signal = rawget(self, "_signals")
+	local signal = field(self, "_signals")
 	if signal and signal[eventName] then
-		signal[eventName]:fire(self, ...)
+		signal[eventName]:fire(...)
 	end
 end
 
@@ -1250,10 +1526,15 @@ function Roblox.install()
 	--
 	-- hookmetamethod e funcional: guarda o handler por instancia e
 	-- invoca-o com o metodo em curso, para que o bypass seja testado.
+	-- Devolve o handler anterior (como o Synapse): quando nao ha hook
+	-- anterior, devolve o __namecall original da metatable partilhada.
 	env.hookmetamethod = function(target, metamethod, handler)
-		local old = rawget(target, "__namecall_hook")
-		rawset(target, "__namecall_hook", handler)
-		return old or function() return nil end
+		local old = field(target, "__namecall_hook")
+		stateOf(target).__namecall_hook = handler
+		if type(old) == "function" then
+			return old
+		end
+		return SharedMeta.__namecall
 	end
 	env.hookfunction = function(old)
 		return old
@@ -1296,10 +1577,54 @@ function Roblox.install()
 	env.cloneref = function(instance)
 		return instance
 	end
-	-- gethui(): existe nos executores de PC (Synapse, Fluxus, Codex).
-	-- No mock devolve nil, para se testar o fallback (pasta na camara).
+	-- gethui(): nos executores de PC (Synapse, Fluxus, Codex) devolve um
+	-- container protegido, dentro do CoreGui. O mock reproduz isso: e o
+	-- que permite testar o parenting real da ScreenGui.
+	local hui = Instance.new("Folder")
+	hui.Name = "ExecutorGui"
+	hui.Parent = CoreGui
 	env.gethui = function()
-		return nil
+		return hui
+	end
+
+	-- type() fiel ao motor.
+	--
+	-- No Roblox uma Instance e userdata e um Vector3 e "vector" (motor
+	-- novo) ou "userdata" (motor antigo) - NUNCA "table". Sem esta
+	-- fidelity, `type(v) == "table"` passa nos testes e falha no
+	-- executor (foi assim que o silent aim ficou desligado no Delta).
+	local TYPE_MAP = {
+		[Color3] = "userdata",
+		[UDim] = "userdata",
+		[UDim2] = "userdata",
+		[Vector2] = "userdata",
+		[Vector3] = "vector",
+		[CFrame] = "userdata",
+		[Ray] = "userdata",
+	}
+	env.type = function(value)
+		if type(value) == "table" then
+			local meta = getmetatable(value)
+			if meta == SharedMeta then
+				return "userdata"
+			end
+			local mapped = TYPE_MAP[meta]
+			if mapped ~= nil then
+				return mapped
+			end
+		end
+		return type(value)
+	end
+
+	-- rawget sobre uma Instance lanca no motor:
+	--   "rawget table expected, got instance"
+	-- O mock lanca o mesmo erro, para que o codigo nunca dependa de
+	-- rawget sobre objects do jogo.
+	env.rawget = function(t, k)
+		if isInstance(t) then
+			error("rawget table expected, got instance", 2)
+		end
+		return rawget(t, k)
 	end
 	env.__mock = {
 		pump = taskMock.pump,
@@ -1329,6 +1654,17 @@ function Roblox.install()
 		getmetatable = getmetatable,
 		gethui = env.gethui,
 	}
+
+	-- syn.protect_gui (Synapse X): protege o alvo contra scans. O mock
+	-- regista o alvo para o teste poder verificar que a proteccao foi
+	-- pedida.
+	env.syn = {
+		protect_gui = function(target)
+			env.__mock.protectedGui = target
+			return true
+		end,
+	}
+	env.__mock.protectedGui = nil
 
 	Roblox.env = env
 	Roblox.game = gameMock

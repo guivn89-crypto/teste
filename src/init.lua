@@ -40,6 +40,10 @@ function Init.boot()
 	local screenGui, hudSource = Compat.createScreenGui("MenuHyzerlx")
 	local env = Compat.detect()
 
+	-- protecao extra do container (syn.protect_gui), quando o executor
+	-- a tem: o menu fica opaco a scans que percorram o CoreGui
+	Compat.protectGui(screenGui)
+
 	-- a UI e o seu container ficam invisiveis a scans por nome
 	Protect.hide(screenGui)
 	if screenGui.Parent then

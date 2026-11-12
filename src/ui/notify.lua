@@ -49,32 +49,41 @@ function Notify.show(text, kind)
 		color = Theme.colors.danger
 	end
 
-	local toast = Instance.new("Frame")
+	-- O toast e um CanvasGroup: GroupTransparency so existe nesta classe
+	-- (num Frame o motor lanca "GroupTransparency is not a valid member of
+	-- Frame" e o toast rebenta a cada chamada).
+	local toast = Instance.new("CanvasGroup")
 	toast.Name = "Toast"
 	toast.Size = UDim2.new(1, 0, 0, 46)
-	toast.BackgroundColor3 = Theme.colors.glass
-	toast.BackgroundTransparency = 0.25
+	toast.BackgroundTransparency = 1
 	toast.BorderSizePixel = 0
 	toast.LayoutOrder = -os.clock()
 	toast.Parent = host
 
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, Theme.metrics.radiusMd)
-	corner.Parent = toast
+	local panel = Instance.new("Frame")
+	panel.Name = "Panel"
+	panel.Size = UDim2.fromScale(1, 1)
+	panel.BackgroundColor3 = Theme.colors.glass
+	panel.BackgroundTransparency = 0.25
+	panel.BorderSizePixel = 0
+	panel.Parent = toast
+	local panelCorner = Instance.new("UICorner")
+	panelCorner.CornerRadius = UDim.new(0, Theme.metrics.radiusMd)
+	panelCorner.Parent = panel
 
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = color
 	stroke.Thickness = 1
 	stroke.Transparency = 0.35
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = toast
+	stroke.Parent = panel
 
 	local bar = Instance.new("Frame")
 	bar.Size = UDim2.fromOffset(3, 22)
 	bar.Position = UDim2.fromOffset(12, 12)
 	bar.BackgroundColor3 = color
 	bar.BorderSizePixel = 0
-	bar.Parent = toast
+	bar.Parent = panel
 	local barCorner = Instance.new("UICorner")
 	barCorner.CornerRadius = UDim.new(0, 2)
 	barCorner.Parent = bar
@@ -83,14 +92,14 @@ function Notify.show(text, kind)
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.new(1, -40, 1, 0)
 	label.Position = UDim2.fromOffset(28, 0)
-	label.Font = Theme.getFont("medium")
 	label.Text = tostring(text)
 	label.TextSize = 12.5
 	label.TextColor3 = Theme.colors.text
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.TextTruncate = Enum.TextTruncate.AtEnd
-	label.Parent = toast
+	label.Parent = panel
+	Theme.applyFont(label, "medium")
 
 	toast.GroupTransparency = 1
 	Anim.tween(toast, 0.26, { GroupTransparency = 0 }, "back")

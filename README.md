@@ -75,8 +75,8 @@ Menu-hyzerlx/
 │   ├── modules.txt               manifesto dos 17 modulos
 │   ├── mock/roblox.lua           mock da API Roblox para testes headless
 │   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
-│   ├── test.lua                  teste dos modulos (154 checks)
-│   └── test_bundle.lua           teste do bundle (30 checks)
+│   ├── test.lua                  teste dos modulos (183 checks)
+│   └── test_bundle.lua           teste do bundle (50 checks)
 └── dist/
     ├── menu-hyzerlx.lua          bundle ofuscado, pronto a colar
     ├── sources.lua               mapa path -> codigo (usado nos testes)
@@ -122,24 +122,28 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 
 ```bash
 bash tools/build.sh
-luau tools/test.lua          # 154 checks: enums, modulos, boot, abas, features, bypass
-luau tools/test_bundle.lua   # 30 checks: bundle ofuscado corre e nao expoe strings
+luau tools/test.lua          # 183 checks: enums, modulos, boot, abas, features, bypass, regressoes
+luau tools/test_bundle.lua   # 50 checks: bundle ofuscado corre e nao expoe strings
 ```
 
 O mock simula `Instance`, sinais, `TweenService` (execucao instantanea), `Lighting`, `UserInputService` e `task` com tempo virtual, para que o boot completo corra headless.
 
 ### O mock tem de ser fiel ao motor
 
-O mock da API lanca erro ao ler um membro inexistente de uma enum, tal como o Roblox:
+Um mock que aceita mais do que o motor esconde bugs. As regras que o mock impoe hoje:
 
-```
-X is not a valid member of Enum
-```
+| Regra | O que acontecia sem ela |
+|---|---|
+| `rawget(instance, ...)` lanca `rawget table expected, got instance` | o hook de `__namecall` rebentava a cada chamada de metodo do jogo |
+| `type(instance)` devolve `userdata`, `type(Vector3)` devolve `vector` | `type(v) == "table"` passava nos testes e falhava no executor (silent aim desligado) |
+| `GroupTransparency` so existe no `CanvasGroup` | o toast rebentava a cada `Notify.show` |
+| `ScreenGui` so pode ser parentizado dentro de `CoreGui`/`PlayerGui`/`StarterGui` | o menu ficava invisivel no Delta |
+| Atribuicao de propriedade invalida lanca `X is not a valid member of Frame` | erros de propriedade passavam despercebidos |
+| `InputBegan` entrega so o `InputObject` (nao a instancia) | o drag e os sliders nao podiam ser testados |
 
-E as enums do mock tem os **nomes e valores reais**. Isto importa: se o mock aceitar `Enum.EasingStyle.Expo` (que o Roblox nao tem), o codigo passa nos testes e rebenta no executor. Por isso:
+O mock tambem valida as propriedades por classe: escrever `GroupTransparency` num `Frame` lanca, tal como no motor.
 
-- `tools/enum_check.lua` compara os membros de `Enum` usados em `src/` com um catalogo explicito do Roblox, e verifica tambem que o mock nao tem membros a mais;
-- cada modulo e carregado isoladamente (seccao `[1b]` no `test.lua`), porque um erro no topo de um modulo so aparece quando esse modulo e o primeiro a ser carregado.
+O `enum_check.lua` compara os membros de `Enum` usados em `src/` com um catalogo explicito do Roblox, e verifica tambem que o mock nao tem membros a mais; cada modulo e carregado isoladamente (seccao `[1b]` no `test.lua`), porque um erro no topo de um modulo so aparece quando esse modulo e o primeiro a ser carregado.
 
 ### O mock simula o hook de verdade
 
@@ -209,6 +213,8 @@ Roblox nao tem `backdrop-filter`. O vidro e construido com o que existe:
 
 `UserInputService` com `MouseButton1` e `Touch`. O drag comeca na barra superior e move a janela com clamp aos limites do ecra.
 
+A janela tem `AnchorPoint` no centro, por isso o clamp tem em conta metade do tamanho (senao a janela saia meio ecra e deixava de ser arrastavel para esse lado). O botao de fechar nao inicia o drag.
+
 ### Transicao de abas
 
 A aba actual desliza para a esquerda com fade (`GroupTransparency` -> 1). A nova entra pela direita com `Enum.EasingStyle.Back`. O indicador da sidebar desliza com o mesmo easing.
@@ -250,6 +256,13 @@ setreadonly(mt, false) -> rawset(mt, "__namecall", ...) -> setreadonly(mt, true)
 
 Se a metatable nao for acessivel, cai para `hookmetamethod` como fallback. O metodo usado fica registado em `Protect.hookMethod` (`"manual"`, `"hookmetamethod"` ou `"none"`).
 
+O hook tem duas fases:
+
+1. **antes** da chamada — os handlers das features (silent aim) podem reescrever os **argumentos**; a chamada original e feita uma unica vez, com os argumentos finais;
+2. **depois** da chamada — os resultados podem ser substituidos (filtrar um scan, bloquear um report, anular um `Kick`).
+
+O hook corre em **todas** as chamadas de metodo do jogo, por isso e mantido sem alocacoes por chamada: a classificacao de cada instancia (`CoreGui`? `PlayerGui`? container nosso?) e cacheada por instancia, as APIs do executor sao memorizadas, e o ambiente limpo do `getfenv` e um proxy (nao uma copia do ambiente inteiro).
+
 **Bloqueio de scans** — quando o jogo procura a UI, o resultado e `nil`. O filtro so se aplica quando:
 
 - o receiver e um container onde a UI pode estar (os nossos containers, `CoreGui`, `PlayerGui`), e
@@ -278,14 +291,24 @@ Todos os modulos usam `Compat.execGlobal` em vez de aceder a `_G` directamente.
 
 ### Onde a UI e desenhada
 
-Ordem do container da HUD:
+Ordem do container da HUD (`Compat.createScreenGui`):
 
-1. `gethui()` (Synapse, Fluxus, Codex)
-2. pasta invisivel dentro de `workspace.CurrentCamera` (Delta, que nao expoe `gethui`)
-3. `CoreGui`
-4. `PlayerGui` (so em Studio — num executor sao os containers que o anti-cheat varre)
+1. `gethui()` (Synapse, Fluxus, Codex) — container protegido do executor.
+   Se o executor devolver um `ScreenGui` em vez de um container, esse
+   `ScreenGui` e usado directamente (nao se pode parentar um `ScreenGui`
+   dentro de outro `ScreenGui`).
+2. `CoreGui`, com `syn.protect_gui` / `protectgui` quando existem.
+3. `PlayerGui` (Studio, ou executor sem `CoreGui`).
 
-`PlayerGui` e `CoreGui` nunca sao usados num executor: sao exactamente os containers que o anti-cheat procura.
+Um `ScreenGui` criado em runtime **so e desenhado** dentro de `CoreGui`,
+`PlayerGui` ou `StarterGui` (ou de um descendente). Por isso a antiga
+pasta dentro de `workspace.CurrentCamera` foi removida: no Delta o menu
+ficava invisivel, porque um `ScreenGui` fora de um container valido nao e
+renderizado.
+
+`PlayerGui` e `CoreGui` sao os containers que o anti-cheat procura, por
+isso o container final e sempre registado em `Protect.protectContainer`
+e a UI e marcada com `Protect.hide`.
 
 ### Tipografia
 
