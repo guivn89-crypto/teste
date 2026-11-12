@@ -360,7 +360,6 @@ end
 -- Remover um handler nao pode deslocar os ids dos restantes (o
 -- table.remove antigo invalidava-os).
 -- --------------------------------------------------------------------
-
 local handlerCalls = 0
 local idA = stealth.onNameCall(function()
 	handlerCalls = handlerCalls + 1
@@ -385,6 +384,219 @@ if camera ~= nil then
 		camera:Raycast(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1))
 	end)
 	check("o hook aguenta a lista de handlers com buracos", okRay)
+end
+
+-- --------------------------------------------------------------------
+-- 11) HOOKING STEALTH: o handler e envolvido em newcclosure
+--
+-- Um newcclosure e um closure C: nao tem upvalues e o debug.info nao
+-- revela o codigo que o criou. E o que esconde a origem do hook.
+-- --------------------------------------------------------------------
+
+check("o hook foi envolvido em newcclosure",
+	env.__mock.newcclosureCalls >= 1, env.__mock.newcclosureCalls)
+check("o newcclosure foi aplicado ao handler do namecall",
+	env.__mock.newcclosureLast ~= nil)
+
+-- --------------------------------------------------------------------
+-- 12) SPOOFING DE RETORNO: as funcoes de validacao devolvem true
+-- --------------------------------------------------------------------
+
+-- o jogo define os seus proprios metodos de validacao
+env.__mock.defineMethod("IsValid", function()
+	return false
+end)
+env.__mock.defineMethod("IsAlive", function()
+	return false
+end)
+
+local probe = Instance.new("Frame")
+env.__mock.checkcallerValue = false -- chamada do jogo
+check("IsValid devolve sempre true", probe:IsValid() == true, probe:IsValid())
+check("IsAlive devolve sempre true", probe:IsAlive() == true, probe:IsAlive())
+
+-- o mesmo como funcao global do executor
+if type(env.IsValid) == "function" then
+	check("o IsValid global devolve true", env.IsValid(nil) == true)
+end
+
+-- desligar o spoof devolve o comportamento normal
+stealth.validationSpoof = false
+check("desligado, IsValid volta ao original", probe:IsValid() == false, probe:IsValid())
+stealth.validationSpoof = true
+
+-- --------------------------------------------------------------------
+-- 13) SANITIZACAO DO AMBIENTE: getfenv com ambiente limpo
+-- --------------------------------------------------------------------
+
+local getfenvGuard = env.getfenv
+if type(getfenvGuard) == "function" then
+	env.__mock.checkcallerValue = false -- o jogo espreita
+	local level0 = getfenvGuard(0)
+	local level2 = getfenvGuard(2)
+
+	check("getfenv(0) devolve uma tabela", type(level0) == "table")
+	check("getfenv(0) esconde o gethui", level0 ~= nil and level0.gethui == nil)
+	check("getfenv(2) devolve uma tabela", type(level2) == "table")
+	check("getfenv(2) nao expoe o ambiente real", level2 ~= nil and level2.gethui == nil)
+	check("getfenv(2) nao expoe o hookfunction", level2 ~= nil and level2.hookfunction == nil)
+
+	-- o nos vemos o ambiente real
+	env.__mock.checkcallerValue = true
+	local real = getfenvGuard(0)
+	check("nosotros vemos o ambiente real", real ~= nil and type(real.gethui) == "function")
+	env.__mock.checkcallerValue = false
+end
+
+-- --------------------------------------------------------------------
+-- 14) BLOQUEIO DE REMOTES: os nomes de deteccao tambem
+-- --------------------------------------------------------------------
+
+local detectionRemotes = {
+	"AC_Report",
+	"Ban",
+	"Detect",
+	"AnticheatLog",
+	"ViolationReport",
+}
+for _, remoteName in ipairs(detectionRemotes) do
+	local remote = Instance.new("RemoteEvent")
+	remote.Name = remoteName
+	env.__mock.checkcallerValue = false
+	remote:FireServer("x")
+	check("remote '" .. remoteName .. "' foi bloqueado", (remote.fireCount or 0) == 0,
+		remote.fireCount)
+end
+
+local innocentRemote = Instance.new("RemoteEvent")
+innocentRemote.Name = "ChatMessage"
+env.__mock.checkcallerValue = false
+innocentRemote:FireServer("x")
+check("remote inocente passou", (innocentRemote.fireCount or 0) == 1)
+
+-- --------------------------------------------------------------------
+-- 15) DESTRUICAO DO LAB: o FustAcLab e caçado e destruido
+-- --------------------------------------------------------------------
+
+local workspaceService = env.game:GetService("Workspace")
+local lab = Instance.new("Folder")
+lab.Name = "FustAcLab"
+lab.Parent = workspaceService
+local labState = Instance.new("Folder")
+labState.Name = "FustAcLabState"
+labState.Parent = workspaceService
+local innocent = Instance.new("Folder")
+innocent.Name = "GameAssets"
+innocent.Parent = workspaceService
+
+local destroyed = stealth.destroyAcLab()
+check("o FustAcLab foi destruido", lab.Parent == nil, lab.Parent)
+check("o FustAcLabState tambem", labState.Parent == nil, labState.Parent)
+check("o que nao e lab ficou intacto", innocent.Parent ~= nil)
+check("o relatorio conta os labs destruidos", stealth.report.lab == 2, stealth.report.lab)
+check("destroyAcLab devolve a contagem", destroyed == 2, destroyed)
+
+-- --------------------------------------------------------------------
+-- 16) TEMA VERDE NEON
+-- --------------------------------------------------------------------
+
+local accent = instance.theme and instance.theme.colors and instance.theme.colors.accent
+if accent ~= nil then
+	check("o acento e verde (o verde e o canal mais alto)",
+		accent.G > accent.R and accent.G > accent.B,
+		string.format("%.2f,%.2f,%.2f", accent.R, accent.G, accent.B))
+else
+	-- o tema nao e exposto: verifica-se pela cor do botao flutuante
+	local fab = menu.fab
+	local fabColor = fab and fab.BackgroundColor3
+	check("o botao flutuante e verde",
+		fabColor ~= nil and fabColor.G > fabColor.R and fabColor.G > fabColor.B,
+		fabColor and string.format("%.2f,%.2f,%.2f", fabColor.R, fabColor.G, fabColor.B))
+end
+
+-- --------------------------------------------------------------------
+-- 17) LINT: o corpo do hook nao pode usar locals
+--
+-- O handler e envolvido em newcclosure, e um newcclosure NAO tem
+-- upvalues: se o corpo do hook usar uma local, em um executor real a
+-- leitura da local daria nil (e o hook rebentava). O mock nao sabe
+-- criar closures C, por isso esta regra e verificada no fonte.
+-- --------------------------------------------------------------------
+
+local nexusSource = require("../dist/nexus_sources")
+
+local function slice(text, from, to)
+	local a = text:find(from, 1, true)
+	if a == nil then
+		return nil
+	end
+	local b = text:find(to, a + #from, true)
+	if b == nil then
+		return nil
+	end
+	return text:sub(a, b)
+end
+
+--- Remove os comentarios (o lint olha so para o codigo).
+local function stripComments(text)
+	local out = {}
+	for line in string.gmatch(text, "[^\n]*") do
+		local code = string.match(line, "^%s*%-%-.*$")
+		if code == nil then
+			local cut = string.find(line, "%-%-", 1, true)
+			if cut ~= nil then
+				line = string.sub(line, 1, cut - 1)
+			end
+			out[#out + 1] = line
+		end
+	end
+	return table.concat(out, "\n")
+end
+
+-- os campos do estado (state.xxx) nao sao locals: sao removidos
+-- antes da busca
+local function stripStateFields(text)
+	return (string.gsub(text, "state%.[%w_]+", "STATE"))
+end
+
+local FORBIDDEN = {
+	"ARG_METHODS",
+	"INTEREST_METHODS",
+	"SPOOF_PROPS",
+	"originalIndex",
+	"Stealth.",
+	"Players",
+}
+
+local namecallBody = slice(nexusSource, "local function makeHook()", "--- Hook manual sobre a metatable")
+check("o corpo do namecall foi encontrado", namecallBody ~= nil)
+if namecallBody ~= nil then
+	namecallBody = stripStateFields(stripComments(namecallBody))
+	local used = {}
+	for _, name in ipairs(FORBIDDEN) do
+		-- %f[%w] exige limites de palavra: e a LOCAL que e usada, e
+		-- nao um campo do estado (state.interestMethods, por exemplo)
+		-- nem parte de outro nome (wrapStealth)
+		if string.find(namecallBody, "%f[%w]" .. name .. "%f[^%w]") ~= nil then
+			used[#used + 1] = name
+		end
+	end
+	check("o corpo do namecall nao usa locals (newcclosure)", #used == 0,
+		table.concat(used, ", "))
+end
+
+local indexBody = slice(nexusSource, "wrapStealth(function(self, key)", "if type(API.setreadonly) == \"function\" then")
+check("o corpo do __index foi encontrado", indexBody ~= nil)
+if indexBody ~= nil then
+	indexBody = stripStateFields(stripComments(indexBody))
+	local used = {}
+	for _, name in ipairs({ "SPOOF_PROPS", "spoofedTargets", "originalIndex", "Stealth" }) do
+		if string.find(indexBody, "%f[%w]" .. name .. "%f[^%w]") ~= nil then
+			used[#used + 1] = name
+		end
+	end
+	check("o corpo do __index nao usa locals (newcclosure)", #used == 0,
+		table.concat(used, ", "))
 end
 
 -- --------------------------------------------------------------------

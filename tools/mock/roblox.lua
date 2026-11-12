@@ -20,8 +20,16 @@ local Roblox = {}
 local Color3 = {}
 Color3.__index = Color3
 
+-- O motor expoe R, G e B (0..1). O mock mantem tambem r, g, b em
+-- minusculas (o codigo antigo do projecto usava-os).
 function Color3.fromRGB(r, g, b)
-	return setmetatable({ r = r / 255, g = g / 255, b = b / 255 }, Color3)
+	local rr = r / 255
+	local gg = g / 255
+	local bb = b / 255
+	return setmetatable({
+		R = rr, G = gg, B = bb,
+		r = rr, g = gg, b = bb,
+	}, Color3)
 end
 
 function Color3.new(r, g, b)
@@ -898,7 +906,17 @@ local function callNamecall(self, method, ...)
 end
 
 function RAW.GetChildren(self)
-	return field(self, "Children") or {}
+	-- o motor devolve uma COPIA: destruir um filho durante a iteracao
+	-- nao pode saltar o seguinte
+	local children = field(self, "Children")
+	if children == nil then
+		return {}
+	end
+	local out = {}
+	for index, child in ipairs(children) do
+		out[index] = child
+	end
+	return out
 end
 
 function RAW.GetDescendants(self)
@@ -1394,18 +1412,15 @@ function camera:WorldToViewportPoint(worldPosition)
 	return Vector3.new(screenX, screenY, depth), depth > 0
 end
 
-local workspaceMock = {
-	CurrentCamera = camera,
-	GetDescendants = function()
-		return {}
-	end,
-	GetChildren = function()
-		return {}
-	end,
-	FindFirstChild = function()
-		return nil
-	end,
-}
+-- O Workspace e uma instance de verdade (para que os filhos sejam
+-- registados como no motor). A camera continua a ser um objecto
+-- especial, com o CFrame e o WorldToViewportPoint.
+--
+-- A CurrentCamera e posta com rawset porque o mock valida as
+-- propriedades por classe (e "CurrentCamera" nao e um membro de Folder).
+local workspaceMock = Instance.new("Folder")
+workspaceMock.Name = "Workspace"
+rawset(workspaceMock, "CurrentCamera", camera)
 
 local gameMock = {
 	Players = Players,
@@ -1715,6 +1730,43 @@ function Roblox.install()
 			return true
 		end,
 	}
+
+	-- newcclosure (Synapse/Delta): cria um closure sem upvalues, para
+	-- esconder a origem da funcao. O Luau CLI nao sabe criar closures C,
+	-- por isso o mock devolve a funcao tal e qual e REGISTA que a
+	-- embrulhou - e isso que o teste verifica.
+	env.__mock.newcclosureCalls = 0
+	env.newcclosure = function(fn)
+		env.__mock.newcclosureCalls = env.__mock.newcclosureCalls + 1
+		env.__mock.newcclosureLast = fn
+		return fn
+	end
+
+	-- Define um metodo como um jogo define os seus proprios metodos
+	-- (o Roblox nao tem IsValid nem IsAlive). Serve para testar os
+	-- hooks sobre metodos que so existem no jogo.
+	--
+	-- O metodo passa pelo dispatcher de __namecall (como no motor), para
+	-- que o hook o veja.
+	env.__mock.defineMethod = function(methodName, fn)
+		RAW[methodName] = fn
+		Instance[methodName] = function(self, ...)
+			local result, handled = callNamecall(self, methodName, ...)
+			if handled then
+				return result
+			end
+			return fn(self, ...)
+		end
+	end
+
+	-- IsValid / isValid: APIs de executor que alguns jogos usam para
+	-- validar objectos. O mock expoe-as para o teste poder confirmar
+	-- que sao reescritas.
+	env.IsValid = function(value)
+		return value ~= nil
+	end
+	env.isValid = env.IsValid
+
 	env.__mock.protectedGui = nil
 
 	Roblox.env = env

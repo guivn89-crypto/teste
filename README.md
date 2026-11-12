@@ -1,6 +1,6 @@
 # Menu-hyzerlx
 
-Menu de executor para Roblox em Luau. Visual cyberpunk (roxo neon + rosa sobre preto profundo), glassmorphism construido com primitivas nativas do Roblox, intro com loading e abas com transicao animada.
+Menu de executor para Roblox em Luau. Visual **verde neon** sobre preto profundo, glassmorphism construido com primitivas nativas do Roblox, intro com loading e abas com transicao animada.
 
 Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de **mobile** (Delta, Arceus, Hydrogen, Solara) sem adaptations.
 
@@ -11,27 +11,38 @@ Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de 
 Ficheiro unico, auto-contido, com o shell do menu **e** a camada de proteccao
 juntas. Sem `require`, sem filesystem, sem HTTP: cola-se e executa-se.
 
-### Parte 1 - interface
+### Camadas de evasão
+
+| # | Camada | Como e feita |
+|---|---|---|
+| 1 | **Hooking stealth** | Hook **manual**: `setreadonly(mt,false)` -> `rawset(mt,"__namecall",...)` -> `setreadonly(mt,true)`. O `hookmetamethod` fica so como fallback. O handler e envolvido em **`newcclosure`**: um closure C nao tem upvalues e o `debug.info` nao revela o codigo que o criou |
+| 2 | **Spoofing de retorno** | As funcoes de **validacao** (`IsValid`, `IsAlive`, `IsConnected`, ...) devolvem sempre `true`, tanto como metodo de instance (interceptado no `__namecall`) como global do executor. O **WalkSpeed/JumpPower/JumpHeight** sao escritos no Humanoid, mas o anti-cheat le o valor **ORIGINAL** (hook do `__index`) |
+| 3 | **Sanitizacao do ambiente** | O `getfenv` e reescrito: o jogo recebe sempre um ambiente limpo. No **nivel 2** (e acima) o ambiente e ainda mais fechado - nao delega no ambiente real, para que uma enumeracao de globals nao revele nada. As APIs do executor (`gethui`, `hookfunction`, `newcclosure`, `cloneref`, ...) devolvem `nil` ao jogo |
+| 4 | **Bloqueio de remotes** | `FireServer` / `InvokeServer` em remotes cujo nome corresponde a report, log, ban, kick, flag, violacao, **detect**, `AC_Report`, ... devolvem `nil` |
+| 5 | **Desconexao de conexoes** | `getconnections()` + `debug.info`: as ligacoes cujo chunk e um script de anti-cheat sao desligadas. As ligacoes do proprio menu nunca sao tocadas |
+| 6 | **Destruicao do lab** | A cacada e por nome: o `FustAcLab` (e variantes como `FustAcLabState`, `AcLab`) e destruido no Workspace, ReplicatedStorage e PlayerGui, com um orcamento para nao travar o cliente |
+| 7 | **Anti-kick** | `hookfunction` sobre o `Kick` do `LocalPlayer` **e** interceptacao no `__namecall` |
+
+### UI / UX
 
 | Item | Como foi resolvido |
 |---|---|
-| Janela arrastavel | `UserInputService` com `InputBegan` / `InputChanged` / `InputEnded`; funciona com `MouseButton1` (PC) e `Touch` (mobile). O clamp tem em conta o `AnchorPoint` (a posicao e o ponto de ancoragem, nao o canto) |
-| Botao flutuante arrastavel | o mesmo helper (`makeDraggable`), com **threshold de 8 px**: abaixo disso e um toque (abre/fecha o menu), acima e um arrasto |
-| Abas alinhadas | `UIListLayout` (`SortOrder.LayoutOrder`) + `UIPadding` na lista da sidebar; o indicador da aba activa segue a posicao calculada pelo layout |
-| Conteudo responsivo | cada aba e um `ScrollingFrame` com `AutomaticCanvasSize`, `UIListLayout` e `UIPadding`; a altura e medida a mao como fallback para motores sem `AutomaticSize` |
-| Escala | `UIScale` dinamica: `viewport.X / 1500` (limitado a `[0.62, 1]`), `x0.78` em mobile (touch sem rato), multiplicada pela escala do utilizador; recalculada quando o viewport muda (rotacao de ecra) |
+| Tema | **verde neon** (`#22C55E` / `#4ADE80`) sobre preto profundo, com aurora animada e glassmorphism |
+| Janela arrastavel | `UserInputService` com `InputBegan` / `InputChanged` / `InputEnded`; funciona com `MouseButton1` (PC) e `Touch` (mobile). O clamp tem em conta o `AnchorPoint` |
+| Botao flutuante arrastavel | o mesmo helper, com **threshold de 8 px**: abaixo disso e um toque (abre/fecha o menu), acima e um arrasto |
+| Categorias organizadas | `UIListLayout` (`SortOrder.LayoutOrder`) + `UIPadding` na sidebar e no conteudo de cada aba |
+| Conteudo responsivo | cada aba e um `ScrollingFrame` com `AutomaticCanvasSize`, `UIListLayout` e `UIPadding`; a altura e medida a mao como fallback |
+| Escala | `UIScale` dinamica: `viewport.X / 1500` (limitado a `[0.62, 1]`), `x0.78` em mobile, multiplicada pela escala do utilizador |
 
-### Parte 2 - proteccao
+### O `newcclosure` e o estado global
 
-| # | Tecnica | Detalhe |
-|---|---|---|
-| 1 | Hook manual de `__namecall` | `setreadonly(mt,false)` -> `rawset(mt,"__namecall",...)` -> `setreadonly(mt,true)`. O `hookmetamethod` fica apenas como fallback quando a metatable nao e writable. `hookmetamethod` e o metodo mais visivel para ferramentas que inspecionam metatables |
-| 2 | UI protegida | `gethui()` quando existe; senao `CoreGui` (com `protect_gui` / `syn.protect_gui`); senao `PlayerGui`. O container final e registado para que os filhos nao aparecam num scan |
-| 3 | Spoofing de propriedades | o `__index` da metatable partilhada e interceptado: `WalkSpeed`, `JumpPower`, `JumpHeight` e `UseJumpPower` sao lidos pelo jogo com o valor **ORIGINAL**, enquanto o motor usa o valor novo. O hook so e instalado quando ha algo a falsificar |
-| 4 | Bloqueio de remotes | `FireServer` / `InvokeServer` em remotes cujo nome corresponde a report, log, ban, kick, flag, telemetry, violacao, ... devolvem `nil` |
-| 5 | Ligacoes do anti-cheat | `getconnections()` + `debug.info(fn, "s")`: as ligacoes cujo chunk e um script de anti-cheat sao desligadas. As ligacoes do proprio menu nunca sao tocadas |
-| 6 | Proteccao de globais | `getfenv`, `getgenv`, `identifyexecutor`, `hookfunction`, `hookmetamethod`, `cloneref`, `setreadonly`, `checkcaller`, `Drawing`, `syn`, ... devolvem `nil` (ou um ambiente limpo, no caso do `getfenv`) ao jogo. O codigo do menu usa as APIs capturadas no arranque, por isso nao se auto-bloqueia |
-| 7 | Anti-kick | `hookfunction` sobre `Kick` do `LocalPlayer` **e** interceptacao no `__namecall` |
+Um `newcclosure` **nao tem upvalues**. Por isso o corpo do hook nao pode
+usar nenhuma local: le tudo de `__NX_HOOK_STATE`, um global do ambiente
+do script (que o jogo nao alcanca, porque cada script tem o seu
+ambiente).
+
+Ha um **teste de lint** que garante esta regra: se alguem meter uma local
+no corpo do hook, o teste falha (`tools/test_nexus.lua`, seccao 17).
 
 ### Notas de implementacao
 
@@ -54,9 +65,11 @@ juntas. Sem `require`, sem filesystem, sem HTTP: cola-se e executa-se.
 
 ```bash
 bash tools/build.sh
-luau tools/test_nexus.lua   # 46 checks: UI, hook manual, scans, report,
-                            # anti-kick, spoof, globais, arraste, escala,
-                            # regressoes do botao de fechar e dos handlers
+luau tools/test_nexus.lua   # 74 checks: UI, hook manual + newcclosure, scans,
+                            # report (AC_Report/Ban/Detect), anti-kick, spoof de
+                            # WalkSpeed, validacao (IsValid), getfenv nivel 2,
+                            # destruicao do FustAcLab, tema verde, arraste, escala,
+                            # regressoes e lint do newcclosure
 ```
 
 O teste corre o ficheiro real contra o mock da API Roblox
@@ -152,7 +165,7 @@ Menu-hyzerlx/
 ├── src/
 │   ├── init.lua                  bootstrap: ScreenGui, intro, abas
 │   ├── ui/
-│   │   ├── theme.lua             paleta, metricas, tipografia
+│   │   ├── theme.lua             paleta (verde neon), metricas, tipografia
 │   │   ├── compat.lua            ambiente de execucao, hud parent, clipboard
 │   │   ├── icons.lua             icones vetoriais (Frame + UICorner + UIStroke)
 │   │   ├── widgets.lua           toggle, slider, botao, tile, seccao
@@ -178,7 +191,7 @@ Menu-hyzerlx/
 │   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
 │   ├── test.lua                  teste dos modulos (183 checks)
 │   ├── test_bundle.lua           teste do bundle (50 checks)
-│   ├── test_nexus.lua            teste do nexus_final.lua (46 checks)
+│   ├── test_nexus.lua            teste do nexus_final.lua (74 checks)
 │   └── test_nexus_bundle.lua     teste do bundle do nexus (42 checks)
 └── dist/
     ├── menu-hyzerlx.lua          bundle ofuscado, pronto a colar
@@ -230,7 +243,7 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 bash tools/build.sh
 luau tools/test.lua          # 183 checks: enums, modulos, boot, abas, features, bypass, regressoes
 luau tools/test_bundle.lua   # 50 checks: bundle ofuscado corre e nao expoe strings
-luau tools/test_nexus.lua    # 46 checks: NexusHub (nexus_final.lua) headless
+luau tools/test_nexus.lua    # 74 checks: NexusHub (nexus_final.lua) headless
 luau tools/test_nexus_bundle.lua # 42 checks: bundle do NexusHub ofuscado
 ```
 

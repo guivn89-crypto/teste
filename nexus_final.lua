@@ -111,6 +111,7 @@ local API = {
 	hookfunction = execGlobal("hookfunction"),
 	hookmetamethod = execGlobal("hookmetamethod"),
 	setreadonly = execGlobal("setreadonly"),
+	newcclosure = execGlobal("newcclosure"),
 	getnamecallmethod = execGlobal("getnamecallmethod"),
 	checkcaller = execGlobal("checkcaller"),
 	getrawmetatable = execGlobal("getrawmetatable"),
@@ -130,7 +131,28 @@ local API = {
 	-- o nome "syn" no ambiente passa a devolver o guard, e sem checkcaller
 	-- o guard devolveria nil - o syn.protect_gui ficava indisponivel.
 	syn = execGlobal("syn"),
+	-- APIs de validacao: quando existem, sao reescritas para devolver
+	-- sempre true (o anti-cheat pergunta "este alvo e valido?").
+	IsValid = execGlobal("IsValid"),
+	isValid = execGlobal("isValid"),
 }
+
+--- Emvolve uma funcao em newcclosure, para esconder a origem.
+---
+--- Um newcclosure e um closure C: nao tem upvalues e o debug.info nao
+--- mostra o codigo que o criou. E o que torna o hook invisivel a
+--- ferramentas que procuram metatables modificadas.
+---
+--- Sem a API (executores mais antigos), a funcao e devolvida tal e qual.
+local function wrapStealth(fn)
+	if type(API.newcclosure) == "function" then
+		local ok, wrapped = pcall(API.newcclosure, fn)
+		if ok and type(wrapped) == "function" then
+			return wrapped
+		end
+	end
+	return fn
+end
 
 --- Chamada segura: qualquer erro e engolido.
 local function safeCall(fn, ...)
@@ -222,20 +244,21 @@ local Workspace = cloneRef(WorkspaceRaw)
 local Theme = {}
 
 Theme.colors = {
-	bg = Color3.fromRGB(6, 4, 10),
-	bgDeep = Color3.fromRGB(3, 2, 6),
-	panel = Color3.fromRGB(17, 12, 28),
-	panelSoft = Color3.fromRGB(24, 18, 38),
+	-- verde neon sobre preto profundo
+	bg = Color3.fromRGB(4, 8, 6),
+	bgDeep = Color3.fromRGB(2, 5, 4),
+	panel = Color3.fromRGB(10, 22, 16),
+	panelSoft = Color3.fromRGB(14, 30, 22),
 
-	glass = Color3.fromRGB(24, 17, 40),
-	glassLight = Color3.fromRGB(38, 28, 60),
-	glassStroke = Color3.fromRGB(120, 86, 190),
+	glass = Color3.fromRGB(12, 28, 20),
+	glassLight = Color3.fromRGB(18, 44, 32),
+	glassStroke = Color3.fromRGB(34, 197, 94),
 
-	violet = Color3.fromRGB(168, 85, 247),
-	violetBright = Color3.fromRGB(196, 132, 252),
-	violetDeep = Color3.fromRGB(88, 28, 135),
-	pink = Color3.fromRGB(236, 72, 153),
-	pinkBright = Color3.fromRGB(244, 114, 182),
+	accent = Color3.fromRGB(34, 197, 94),
+	accentBright = Color3.fromRGB(74, 222, 128),
+	accentDeep = Color3.fromRGB(16, 94, 48),
+	accent2 = Color3.fromRGB(163, 230, 53),
+	accent2Bright = Color3.fromRGB(190, 242, 100),
 	cyan = Color3.fromRGB(56, 189, 248),
 
 	text = Color3.fromRGB(237, 235, 245),
@@ -419,18 +442,18 @@ Theme.fallbackFont = {
 
 function Theme.aurora()
 	return ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Theme.colors.violetDeep),
-		ColorSequenceKeypoint.new(0.45, Theme.colors.violet),
-		ColorSequenceKeypoint.new(0.72, Theme.colors.pink),
-		ColorSequenceKeypoint.new(1, Theme.colors.violetDeep),
+		ColorSequenceKeypoint.new(0, Theme.colors.accentDeep),
+		ColorSequenceKeypoint.new(0.45, Theme.colors.accent),
+		ColorSequenceKeypoint.new(0.72, Theme.colors.accent2),
+		ColorSequenceKeypoint.new(1, Theme.colors.accentDeep),
 	})
 end
 
 function Theme.accentBar()
 	return ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Theme.colors.violetBright),
-		ColorSequenceKeypoint.new(0.55, Theme.colors.violet),
-		ColorSequenceKeypoint.new(1, Theme.colors.pink),
+		ColorSequenceKeypoint.new(0, Theme.colors.accentBright),
+		ColorSequenceKeypoint.new(0.55, Theme.colors.accent),
+		ColorSequenceKeypoint.new(1, Theme.colors.accent2),
 	})
 end
 
@@ -569,7 +592,7 @@ function Icons.draw(parent, name, color, size)
 	canvas.Parent = parent
 
 	local k = size / ICON_SIZE
-	local c = color or Theme.colors.violetBright
+	local c = color or Theme.colors.accentBright
 
 	local function R(x, y, w, h, col, rot, rad)
 		return iconRect(canvas, x * k, y * k, w * k, h * k, col or c, rot, rad and rad * k or nil)
@@ -672,7 +695,7 @@ function Notify.show(text, kind)
 	end
 	kind = kind or "info"
 
-	local color = Theme.colors.violetBright
+	local color = Theme.colors.accentBright
 	if kind == "ok" then
 		color = Theme.colors.ok
 	elseif kind == "warn" then
@@ -759,6 +782,8 @@ Stealth.spoofEnabled = true
 Stealth.protectGlobals = true
 Stealth.antiKick = true
 Stealth.disableConnections = true
+Stealth.validationSpoof = true
+Stealth.destroyLab = true
 
 Stealth.hookMethod = "none" -- "manual" | "hookmetamethod" | "none"
 Stealth.hooked = false
@@ -768,6 +793,8 @@ Stealth.report = {
 	spoof = false,
 	antiKick = false,
 	connections = 0,
+	validation = false,
+	lab = 0,
 }
 
 -- tabelas fracas: as entradas desaparecem quando a instance morre
@@ -787,6 +814,55 @@ Stealth.handlerCount = 0
 Stealth.handlerMax = 0
 local handlerSeq = 0
 
+-- --------------------------------------------------------------- estado
+--
+-- O estado do hook vive num GLOBAL do ambiente do script, e nao num
+-- upvalue: o hook e envolvido em newcclosure e um newcclosure nao tem
+-- upvalues (perde-se tudo o que a funcao capturasse).
+--
+-- Por isso o corpo do hook nao pode usar NENHUMA local: le tudo daqui.
+--
+-- O jogo nao alcanca este global: cada script tem o seu ambiente. E o
+-- nome e suficientemente invisivel para que uma enumeracao de globals
+-- nao o encontre (nao e uma API de executor, nao aparece no getfenv
+-- limpo que o jogo ve).
+__NX_HOOK_STATE = {
+	namecall = nil, -- o __namecall original
+	index = nil, -- o __index original
+	getNameCallMethod = nil,
+	stealth = Stealth,
+	players = nil,
+	validation = {},
+	-- metodos que o hook interessa (no estado, e nao como locals: o
+	-- handler e envolvido em newcclosure e perde os upvalues)
+	interestMethods = {},
+	argMethods = {},
+}
+
+-- Funcoes de validacao: quando o anti-cheat pergunta se um alvo e
+-- valido, a resposta e sempre a que esta aqui. O valor e o que a
+-- funcao devolve (true = "e valido").
+--
+-- Nao se inclui "IsA": interceptar o IsA partia o jogo inteiro.
+local VALIDATION_METHODS = {
+	IsValid = true,
+	IsAlive = true,
+	IsConnected = true,
+	IsGuest = false,
+	IsBanned = false,
+	IsNaked = false,
+}
+
+-- As mesmas funcoes, mas como globais do executor (quando existem).
+local VALIDATION_GLOBALS = {
+	"IsValid",
+	"isValid",
+}
+
+for name, value in pairs(VALIDATION_METHODS) do
+	__NX_HOOK_STATE.validation[name] = value
+end
+
 -- --------------------------------------------------------------- globais
 
 -- Nomes que o anti-cheat procura no ambiente. Nao se escondem "Menu",
@@ -796,6 +872,7 @@ local HIDDEN_GLOBALS = {
 	"gethui",
 	"hookfunction",
 	"hookmetamethod",
+	"newcclosure",
 	"cloneref",
 	"setreadonly",
 	"checkcaller",
@@ -806,6 +883,7 @@ local HIDDEN_GLOBALS = {
 	"getexecutorname",
 	"getconnections",
 	"getgenv",
+	"getfenv",
 	"setclipboard",
 	"loadstring",
 	"newproxy",
@@ -843,6 +921,18 @@ local REPORT_TOKENS = {
 	"logger",
 	"logging",
 	"errorlog",
+	-- nomes tipicos de remotes de deteccao
+	"detect",
+	"detection",
+	"detector",
+	"ac_report",
+	"ac_log",
+	"aclog",
+	"acreport",
+	"antiviolation",
+	"proof",
+	"evidence",
+	"screenshot",
 }
 
 -- Fragmentos que identificam um script de anti-cheat (para getconnections).
@@ -1047,13 +1137,25 @@ local function installIndexHook()
 	end
 	originalIndex = old
 
+	-- o estado do hook de leitura vive no mesmo global (o handler e
+	-- tambem envolvido em newcclosure)
+	__NX_HOOK_STATE.index = old
+	__NX_HOOK_STATE.spoofProps = SPOOF_PROPS
+	__NX_HOOK_STATE.spoofedTargets = spoofedTargets
+
 	local applied = pcall(function()
 		if type(API.setreadonly) == "function" then
 			API.setreadonly(mt, false)
 		end
-		rawset(mt, "__index", function(self, key)
-			if Stealth.spoofEnabled and SPOOF_PROPS[key] then
-				local record = spoofedTargets[self]
+		rawset(mt, "__index", wrapStealth(function(self, key)
+			-- Sem upvalues: tudo vem do estado global.
+			local state = __NX_HOOK_STATE
+			if state == nil then
+				return nil
+			end
+			local stealth = state.stealth
+			if stealth.spoofEnabled and state.spoofProps[key] then
+				local record = state.spoofedTargets[self]
 				if record ~= nil then
 					local spoofed = record[key]
 					if spoofed ~= nil then
@@ -1068,14 +1170,18 @@ local function installIndexHook()
 						--   nil   -> nao ha checkcaller, nao se sabe quem
 						--             le: assume-se o jogo (e o nosso codigo
 						--             usa Stealth.readProp para o valor real)
-						if Stealth.isGameCaller() ~= false then
+						if stealth.isGameCaller() ~= false then
 							return spoofed
 						end
 					end
 				end
 			end
-			return originalIndex(self, key)
-		end)
+			local index = state.index
+			if type(index) == "function" then
+				return index(self, key)
+			end
+			return nil
+		end))
 		if type(API.setreadonly) == "function" then
 			API.setreadonly(mt, true)
 		end
@@ -1190,6 +1296,14 @@ local ARG_METHODS = {
 	FindPartOnRayWithIgnoreList = true,
 }
 
+-- as duas tabelas tambem vao para o estado do hook (ver __NX_HOOK_STATE)
+for name in pairs(INTEREST_METHODS) do
+	__NX_HOOK_STATE.interestMethods[name] = true
+end
+for name in pairs(ARG_METHODS) do
+	__NX_HOOK_STATE.argMethods[name] = true
+end
+
 --- O corpo do hook, partilhado pelos dois metodos de instalacao.
 ---
 --- Regras:
@@ -1197,14 +1311,20 @@ local ARG_METHODS = {
 ---     que a reescrita de argumentos chegue a ser executada)
 ---   - a chamada original acontece uma unica vez
 ---   - o caminho rapido nao aloca nada
-local function makeHook(getOld, getNameCallMethod)
+local function makeHook()
 	return function(self, ...)
-		local old = getOld()
+		local state = __NX_HOOK_STATE
+		if state == nil then
+			return nil
+		end
+		local old = state.namecall
 		if type(old) ~= "function" then
 			return nil
 		end
+		local stealth = state.stealth
 
 		local method = nil
+		local getNameCallMethod = state.getNameCallMethod
 		if type(getNameCallMethod) == "function" then
 			method = getNameCallMethod()
 		end
@@ -1212,14 +1332,23 @@ local function makeHook(getOld, getNameCallMethod)
 			return old(self, ...)
 		end
 
+		-- funcoes de validacao: o anti-cheat pergunta se o alvo e
+		-- valido e a resposta e sempre a mesma
+		if stealth.validationSpoof then
+			local forced = state.validation[method]
+			if forced ~= nil then
+				return forced
+			end
+		end
+
 		-- handlers que reescrevem argumentos (silent aim)
 		--
 		-- A lista pode ter buracos (um handler removido fica em nil), por
 		-- isso itera-se ate ao id maximo e saltam-se os vazios.
-		if Stealth.handlerCount > 0 and ARG_METHODS[method] then
+		if stealth.handlerCount > 0 and state.argMethods[method] then
 			local args = table.pack(...)
-			for index = 1, Stealth.handlerMax do
-				local handler = Stealth.handlers[index]
+			for index = 1, stealth.handlerMax do
+				local handler = stealth.handlers[index]
 				if handler ~= nil then
 					local handled, newArgs = handler(self, method, args)
 					if handled and type(newArgs) == "table" then
@@ -1230,25 +1359,26 @@ local function makeHook(getOld, getNameCallMethod)
 			end
 		end
 
-		if not INTEREST_METHODS[method] then
+		if not state.interestMethods[method] then
 			return old(self, ...)
 		end
 
-		if not Stealth.enabled then
+		if not stealth.enabled then
 			return old(self, ...)
 		end
 
 		-- bloqueio de remotes de report / log
 		if method == "FireServer" or method == "InvokeServer" then
-			if Stealth.blockRemoteCall(self) then
+			if stealth.blockRemoteCall(self) then
 				return nil
 			end
 			return old(self, ...)
 		end
 
 		-- anti-kick (o jogo a expulsar o LocalPlayer)
-		if method == "Kick" and Stealth.antiKick then
-			local localPlayer = Players and Players.LocalPlayer
+		if method == "Kick" and stealth.antiKick then
+			local players = state.players
+			local localPlayer = players and players.LocalPlayer
 			if localPlayer ~= nil and self == localPlayer then
 				return nil
 			end
@@ -1256,18 +1386,18 @@ local function makeHook(getOld, getNameCallMethod)
 		end
 
 		-- bloqueio de scans: quando o jogo procura a UI, nao a encontra
-		if Stealth.blockScans then
-			local relevant = Stealth.isProtected(self) or Stealth.isGuiContainer(self)
+		if stealth.blockScans then
+			local relevant = stealth.isProtected(self) or stealth.isGuiContainer(self)
 			if relevant then
-				local caller = Stealth.isGameCaller()
+				local caller = stealth.isGameCaller()
 				if caller == true or caller == nil then
 					if method == "FindFirstChild" or method == "FindFirstChildOfClass" then
 						local name = select(1, ...)
-						if Stealth.shouldHideName(name) then
+						if stealth.shouldHideName(name) then
 							return nil
 						end
 					elseif method == "GetChildren" or method == "GetDescendants" then
-						return Stealth.filterInstances(old(self))
+						return stealth.filterInstances(old(self))
 					end
 				end
 			end
@@ -1295,15 +1425,17 @@ local function installManualHook()
 		return false
 	end
 
-	local getNameCallMethod = API.getnamecallmethod
+	-- o estado do hook vive num global (ver __NX_HOOK_STATE): e o que
+	-- permite envolver o handler em newcclosure
+	__NX_HOOK_STATE.namecall = old
+	__NX_HOOK_STATE.getNameCallMethod = API.getnamecallmethod
+	__NX_HOOK_STATE.players = Players
 
 	local applied = pcall(function()
 		if type(API.setreadonly) == "function" then
 			API.setreadonly(mt, false)
 		end
-		rawset(mt, "__namecall", makeHook(function()
-			return old
-		end, getNameCallMethod))
+		rawset(mt, "__namecall", wrapStealth(makeHook()))
 		if type(API.setreadonly) == "function" then
 			API.setreadonly(mt, true)
 		end
@@ -1317,15 +1449,11 @@ local function installHookmetamethod()
 	if type(API.hookmetamethod) ~= "function" then
 		return false
 	end
-	local getNameCallMethod = API.getnamecallmethod
-
 	-- o handler anterior so e conhecido DEPOIS de instalar, por isso e
 	-- procurado de forma preguicosa
 	local previous = nil
 	local applied = pcall(function()
-		previous = API.hookmetamethod(game, "__namecall", makeHook(function()
-			return previous
-		end, getNameCallMethod))
+		previous = API.hookmetamethod(game, "__namecall", wrapStealth(makeHook()))
 	end)
 	if not applied then
 		return false
@@ -1339,6 +1467,11 @@ local function installHookmetamethod()
 			end
 		end
 	end
+
+	__NX_HOOK_STATE.namecall = previous
+	__NX_HOOK_STATE.getNameCallMethod = API.getnamecallmethod
+	__NX_HOOK_STATE.players = Players
+
 	return type(previous) == "function"
 end
 
@@ -1385,6 +1518,45 @@ function Stealth.offNameCall(id)
 	return true
 end
 
+-- --------------------------------------------------------------- validacao
+
+--- Reescreve as funcoes de validacao para devolverem sempre true.
+---
+--- "IsValid" e uma API de executor que alguns jogos usam para validar
+--- objectos ("este jogador e valido?"). Devolvendo sempre true, o
+--- anti-cheat deixa de nos tratar como um alvo invalido.
+---
+--- As MESMAS funcoes como metodo de instance (IsValid, IsAlive, ...)
+--- sao interceptadas pelo hook de __namecall (ver state.validation).
+function Stealth.installValidationSpoof()
+	if not Stealth.validationSpoof then
+		return false
+	end
+
+	local applied = false
+	for _, name in ipairs(VALIDATION_GLOBALS) do
+		local real = API[name]
+		if real == nil then
+			real = execGlobal(name)
+		end
+		if type(real) == "function" then
+			local wrapper = function(...)
+				return true
+			end
+			pcall(function()
+				ENV[name] = wrapper
+			end)
+			pcall(function()
+				rawset(_G, name, wrapper)
+			end)
+			applied = true
+		end
+	end
+
+	Stealth.report.validation = applied
+	return applied
+end
+
 -- --------------------------------------------------------------- anti-kick
 
 --- Anula o Kick do LocalPlayer com hookfunction.
@@ -1413,9 +1585,21 @@ end
 
 --- Um ambiente limpo: delega no ambiente real, mas esconde os nomes
 --- das APIs do executor.
-local function cleanEnvironment(source)
+local function cleanEnvironment(source, deep)
 	if type(source) ~= "table" then
 		return source
+	end
+	if deep then
+		-- nivel 2: um ambiente novo, sem nada do ambiente real
+		return setmetatable({}, {
+			__index = function()
+				return nil
+			end,
+			__newindex = function() end,
+			__iter = function()
+				return nil
+			end,
+		})
 	end
 	return setmetatable({}, {
 		__index = function(_, key)
@@ -1466,12 +1650,17 @@ function Stealth.protectGlobalEnvironment()
 		if real ~= nil then
 			local guard
 			if name == "getfenv" then
+				-- O jogo recebe sempre um ambiente limpo. No nivel 2 (e
+				-- acima) o ambiente e ainda mais fechado: nao delega
+				-- no ambiente real, para que uma enumeracao de globals
+				-- nao revele nada.
 				guard = function(level)
 					if Stealth.isGameCaller() == false then
 						return real(level)
 					end
 					local source = real(level)
-					return cleanEnvironment(source)
+					local deep = type(level) == "number" and level >= 2
+					return cleanEnvironment(source, deep)
 				end
 			else
 				guard = function(...)
@@ -1621,6 +1810,118 @@ function Stealth.disableAntiCheatConnections()
 
 	Stealth.report.connections = disconnected
 	return disconnected
+end
+
+-- --------------------------------------------------------------- lab do AC
+
+-- O "FustAcLab" e o laboratorio do anti-cheat: uma instance (pode ser um
+-- Folder, um ScreenGui ou um ModuleScript) onde o AC guarda o estado das
+-- suas verificacoes. Enquanto existir, o anti-cheat pode reler o que
+-- anotou sobre nos.
+--
+-- A cacada e por nome: o nome exato e as variantes que costumam
+-- aparecer (com sufixos, em versoes diferentes do AC).
+local LAB_NAMES = {
+	"fustaclab",
+	"fust_ac_lab",
+	"aclab",
+	"ac_lab",
+	"anticheatlab",
+	"anti_cheat_lab",
+}
+
+local function isLabName(name)
+	if type(name) ~= "string" then
+		return false
+	end
+	local lowered = lowerName(name)
+	if lowered == nil then
+		return false
+	end
+	for _, token in ipairs(LAB_NAMES) do
+		if lowered == token then
+			return true
+		end
+		-- variante com sufixo: "FustAcLab_1", "FustAcLabState", ...
+		if string.sub(lowered, 1, #token) == token then
+			return true
+		end
+	end
+	return false
+end
+
+--- Caça e destroi o laboratorio do anti-cheat.
+---
+--- Percorre o jogo (com um orcamento, para nao travar o cliente se o
+--- jogo for enorme) e destroi tudo o que tenha o nome do lab.
+---
+--- @return number quantos objectos foram destruidos
+function Stealth.destroyAcLab()
+	if not Stealth.destroyLab then
+		return 0
+	end
+
+	local budget = 4000
+	local destroyed = 0
+
+	local function hunt(root)
+		if root == nil or budget <= 0 then
+			return
+		end
+		local ok, children = pcall(function()
+			return root:GetChildren()
+		end)
+		if not ok or type(children) ~= "table" then
+			return
+		end
+		for _, child in ipairs(children) do
+			if budget <= 0 then
+				return
+			end
+			budget = budget - 1
+			local name = safeProp(child, "Name")
+			if isLabName(name) then
+				local gone = pcall(function()
+					child:Destroy()
+				end)
+				if gone then
+					destroyed = destroyed + 1
+				end
+			else
+				hunt(child)
+			end
+		end
+	end
+
+	-- onde o lab pode estar
+	local roots = {}
+	local gameRef = game
+	if gameRef ~= nil then
+		roots[#roots + 1] = gameRef
+	end
+	local workspaceRef = getService("Workspace")
+	if workspaceRef ~= nil then
+		roots[#roots + 1] = workspaceRef
+	end
+	local replicated = getService("ReplicatedStorage")
+	if replicated ~= nil then
+		roots[#roots + 1] = replicated
+	end
+	local players = Players
+	if players ~= nil then
+		local localPlayer = safeProp(players, "LocalPlayer")
+		local playerGui = localPlayer and safeProp(localPlayer, "PlayerGui")
+		if playerGui ~= nil then
+			roots[#roots + 1] = playerGui
+		end
+	end
+
+	for _, root in ipairs(roots) do
+		hunt(root)
+	end
+
+	Stealth.report.lab = destroyed
+	return destroyed
 end
 
 -- =====================================================================
@@ -1848,7 +2149,7 @@ function Widgets.toggle(parent, opts)
 	local fill = Instance.new("Frame")
 	fill.Name = "Fill"
 	fill.Size = UDim2.fromScale(1, 1)
-	fill.BackgroundColor3 = Theme.colors.violet
+	fill.BackgroundColor3 = Theme.colors.accent
 	fill.BackgroundTransparency = 1
 	fill.BorderSizePixel = 0
 	fill.Parent = track
@@ -1868,7 +2169,7 @@ function Widgets.toggle(parent, opts)
 			Anim.snap(knob, { Position = UDim2.fromOffset(value and 22 or 3, 3) })
 			Anim.snap(knob, { BackgroundColor3 = value and Theme.colors.text or Theme.colors.textDim })
 			Anim.snap(fill, { BackgroundTransparency = value and 0 or 1 })
-			Anim.snap(trackStroke, { Color = value and Theme.colors.violetBright or Theme.colors.glassStroke })
+			Anim.snap(trackStroke, { Color = value and Theme.colors.accentBright or Theme.colors.glassStroke })
 		else
 			Anim.tween(knob, 0.24, {
 				Position = UDim2.fromOffset(value and 22 or 3, 3),
@@ -1876,7 +2177,7 @@ function Widgets.toggle(parent, opts)
 			}, "back")
 			Anim.tween(fill, 0.24, { BackgroundTransparency = value and 0 or 1 }, "sine")
 			Anim.tween(trackStroke, 0.24, {
-				Color = value and Theme.colors.violetBright or Theme.colors.glassStroke,
+				Color = value and Theme.colors.accentBright or Theme.colors.glassStroke,
 				Transparency = value and 0.2 or 0.5,
 			}, "sine")
 		end
@@ -1913,7 +2214,7 @@ function Widgets.slider(parent, opts)
 	title.Size = UDim2.new(0.6, 0, 0, 18)
 	title.Position = UDim2.fromScale(0, 0)
 
-	local valueLabel = Widgets.text(row, "", 12, Theme.colors.violetBright, "semibold", Enum.TextXAlignment.Right)
+	local valueLabel = Widgets.text(row, "", 12, Theme.colors.accentBright, "semibold", Enum.TextXAlignment.Right)
 	valueLabel.Size = UDim2.new(0.4, 0, 0, 18)
 	valueLabel.Position = UDim2.fromScale(0, 0)
 
@@ -1935,7 +2236,7 @@ function Widgets.slider(parent, opts)
 	local fill = Instance.new("Frame")
 	fill.Name = "Fill"
 	fill.Size = UDim2.fromScale(0.5, 1)
-	fill.BackgroundColor3 = Theme.colors.violet
+	fill.BackgroundColor3 = Theme.colors.accent
 	fill.BackgroundTransparency = 0
 	fill.BorderSizePixel = 0
 	fill.Parent = track
@@ -1954,7 +2255,7 @@ function Widgets.slider(parent, opts)
 	thumb.BorderSizePixel = 0
 	thumb.Parent = track
 	round(thumb, 8)
-	stroke(thumb, Theme.colors.violetBright, 2, 0.25)
+	stroke(thumb, Theme.colors.accentBright, 2, 0.25)
 
 	local value = opts.default or min
 
@@ -2035,14 +2336,14 @@ function Widgets.button(parent, opts)
 	button.AutoButtonColor = false
 	button.Text = ""
 	button.Size = opts.size or UDim2.new(1, 0, 0, opts.height or Theme.metrics.controlH)
-	button.BackgroundColor3 = variant == "primary" and Theme.colors.violetDeep
+	button.BackgroundColor3 = variant == "primary" and Theme.colors.accentDeep
 		or (variant == "danger" and Theme.colors.danger or Theme.colors.glassLight)
 	button.BackgroundTransparency = variant == "primary" and 0.15 or 0.25
 	button.BorderSizePixel = 0
 	button.Parent = parent
 	round(button, Theme.metrics.radiusMd)
 
-	local btnStroke = stroke(button, variant == "primary" and Theme.colors.violetBright
+	local btnStroke = stroke(button, variant == "primary" and Theme.colors.accentBright
 		or (variant == "danger" and Theme.colors.danger or Theme.colors.glassStroke),
 		1, variant == "primary" and 0.2 or 0.5)
 
@@ -2070,7 +2371,7 @@ function Widgets.button(parent, opts)
 		holder.AnchorPoint = Vector2.new(0, 0.5)
 		holder.BackgroundTransparency = 1
 		holder.Parent = button
-		Icons.draw(holder, opts.icon, Theme.colors.violetBright, 18)
+		Icons.draw(holder, opts.icon, Theme.colors.accentBright, 18)
 	end
 
 	button.MouseEnter:Connect(function()
@@ -2880,9 +3181,9 @@ local function trackCharacter(character)
 	local highlight = Instance.new("Highlight")
 	highlight.Name = "NexusESP"
 	highlight.Adornee = character
-	highlight.FillColor = Color3.fromRGB(168, 85, 247)
+	highlight.FillColor = Theme.colors.accent
 	highlight.FillTransparency = 0.75
-	highlight.OutlineColor = Color3.fromRGB(196, 132, 252)
+	highlight.OutlineColor = Theme.colors.accentBright
 	highlight.OutlineTransparency = 0.1
 	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	highlight.Parent = character
@@ -3432,7 +3733,7 @@ function Window.create(screenGui, opts)
 
 	stroke(window, Theme.colors.glassStroke, 1, 0.25)
 	local windowShadow = Instance.new("UIStroke")
-	windowShadow.Color = Theme.colors.violetDeep
+	windowShadow.Color = Theme.colors.accentDeep
 	windowShadow.Thickness = 6
 	windowShadow.Transparency = 0.75
 	windowShadow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -3454,7 +3755,7 @@ function Window.create(screenGui, opts)
 	})
 	auroraGrad.Rotation = 35
 	auroraGrad.Parent = aurora
-	aurora.BackgroundColor3 = Theme.colors.violet
+	aurora.BackgroundColor3 = Theme.colors.accent
 	aurora.BackgroundTransparency = 0.94
 
 	-- ------------------------------------------------- escala responsiva
@@ -3530,7 +3831,7 @@ function Window.create(screenGui, opts)
 	local chromeLine = Instance.new("Frame")
 	chromeLine.Size = UDim2.new(1, 0, 0, 1)
 	chromeLine.Position = UDim2.fromScale(0, 1)
-	chromeLine.BackgroundColor3 = Theme.colors.violet
+	chromeLine.BackgroundColor3 = Theme.colors.accent
 	chromeLine.BackgroundTransparency = 0.7
 	chromeLine.BorderSizePixel = 0
 	chromeLine.Parent = chrome
@@ -3598,7 +3899,7 @@ function Window.create(screenGui, opts)
 	local sideLine = Instance.new("Frame")
 	sideLine.Size = UDim2.fromOffset(1, 1)
 	sideLine.Position = UDim2.new(1, -1, 0, 0)
-	sideLine.BackgroundColor3 = Theme.colors.violet
+	sideLine.BackgroundColor3 = Theme.colors.accent
 	sideLine.BackgroundTransparency = 0.8
 	sideLine.BorderSizePixel = 0
 	sideLine.Parent = sidebar
@@ -3632,7 +3933,7 @@ function Window.create(screenGui, opts)
 	indicator.Name = "Indicator"
 	indicator.Size = UDim2.fromOffset(3, 22)
 	indicator.Position = UDim2.fromOffset(6, 44)
-	indicator.BackgroundColor3 = Theme.colors.violetBright
+	indicator.BackgroundColor3 = Theme.colors.accentBright
 	indicator.BorderSizePixel = 0
 	indicator.Parent = sidebar
 	round(indicator, 2)
@@ -3653,7 +3954,7 @@ function Window.create(screenGui, opts)
 		button.Parent = tabList
 		round(button, Theme.metrics.radiusSm)
 
-		local buttonStroke = stroke(button, Theme.colors.violetBright, 1, 1)
+		local buttonStroke = stroke(button, Theme.colors.accentBright, 1, 1)
 
 		local iconHolder = Instance.new("Frame")
 		iconHolder.Size = UDim2.fromOffset(20, 20)
@@ -3686,7 +3987,7 @@ function Window.create(screenGui, opts)
 	-- rodape da sidebar
 	local sideFoot = Instance.new("Frame")
 	sideFoot.Size = UDim2.new(1, -32, 0, 1)
-	sideFoot.BackgroundColor3 = Theme.colors.violet
+	sideFoot.BackgroundColor3 = Theme.colors.accent
 	sideFoot.BackgroundTransparency = 0.85
 	sideFoot.BorderSizePixel = 0
 	sideFoot.AnchorPoint = Vector2.new(0, 1)
@@ -3695,16 +3996,16 @@ function Window.create(screenGui, opts)
 
 	local userAvatar = Instance.new("Frame")
 	userAvatar.Size = UDim2.fromOffset(28, 28)
-	userAvatar.BackgroundColor3 = Theme.colors.violetDeep
+	userAvatar.BackgroundColor3 = Theme.colors.accentDeep
 	userAvatar.BackgroundTransparency = 0.3
 	userAvatar.BorderSizePixel = 0
 	userAvatar.AnchorPoint = Vector2.new(0, 1)
 	userAvatar.Position = UDim2.new(0, 16, 1, -14)
 	userAvatar.Parent = sidebar
 	round(userAvatar, 9)
-	stroke(userAvatar, Theme.colors.violetBright, 1, 0.5)
+	stroke(userAvatar, Theme.colors.accentBright, 1, 0.5)
 
-	local avatarText = Widgets.text(userAvatar, "N", 10, Theme.colors.violetBright, "semibold", Enum.TextXAlignment.Center)
+	local avatarText = Widgets.text(userAvatar, "N", 10, Theme.colors.accentBright, "semibold", Enum.TextXAlignment.Center)
 	avatarText.Size = UDim2.fromScale(1, 1)
 
 	local userName = Widgets.text(sidebar, "Player", 11.5, Theme.colors.text, "medium")
@@ -3877,11 +4178,11 @@ function Window.create(screenGui, opts)
 			entry.button:SetAttribute("active", active)
 			Anim.tween(entry.button, 0.22, {
 				BackgroundTransparency = active and 0.68 or 1,
-				BackgroundColor3 = active and Theme.colors.violet or Theme.colors.glassLight,
+				BackgroundColor3 = active and Theme.colors.accent or Theme.colors.glassLight,
 			}, "sine")
 			Anim.tween(entry.stroke, 0.22, { Transparency = active and 0.25 or 1 }, "sine")
 			Anim.tween(entry.label, 0.22, { TextColor3 = active and Theme.colors.text or Theme.colors.textDim }, "sine")
-			Anim.tween(entry.key, 0.22, { TextColor3 = active and Theme.colors.violetBright or Theme.colors.textFaint }, "sine")
+			Anim.tween(entry.key, 0.22, { TextColor3 = active and Theme.colors.accentBright or Theme.colors.textFaint }, "sine")
 		end
 	end
 
@@ -3981,16 +4282,16 @@ function Window.create(screenGui, opts)
 	fab.AnchorPoint = Vector2.new(1, 1)
 	fab.Position = UDim2.new(1, -28, 1, -28)
 	fab.Size = UDim2.fromOffset(52, 52)
-	fab.BackgroundColor3 = Theme.colors.violet
+	fab.BackgroundColor3 = Theme.colors.accent
 	fab.BackgroundTransparency = 0.12
 	fab.BorderSizePixel = 0
 	fab.ZIndex = 10
 	fab.Parent = screenGui
 	round(fab, 26)
 
-	stroke(fab, Theme.colors.violetBright, 1.5, 0.15)
+	stroke(fab, Theme.colors.accentBright, 1.5, 0.15)
 	local fabShadow = Instance.new("UIStroke")
-	fabShadow.Color = Theme.colors.violet
+	fabShadow.Color = Theme.colors.accent
 	fabShadow.Thickness = 8
 	fabShadow.Transparency = 0.8
 	fabShadow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -4618,6 +4919,41 @@ Features.register({
 })
 
 Features.register({
+	id = "protect_validation",
+	tab = "misc",
+	section = "Protection",
+	kind = "toggle",
+	order = 7,
+	label = "Validation Spoof",
+	description = "As funcoes de validacao devolvem sempre true",
+	default = true,
+	onChange = function(value)
+		Stealth.validationSpoof = value == true
+		if value then
+			Stealth.installValidationSpoof()
+		end
+	end,
+})
+
+Features.register({
+	id = "protect_lab",
+	tab = "misc",
+	section = "Protection",
+	kind = "toggle",
+	order = 8,
+	label = "Destroy AC Lab",
+	description = "Caca e destroi o FustAcLab",
+	default = true,
+	onChange = function(value)
+		Stealth.destroyLab = value == true
+		if value then
+			local count = Stealth.destroyAcLab()
+			Notify.show(string.format("%d lab(s) do anti-cheat destruido(s)", count), "warn")
+		end
+	end,
+})
+
+Features.register({
 	id = "copy_discord",
 	tab = "misc",
 	section = "Utilities",
@@ -4741,6 +5077,7 @@ function Nexus.boot()
 	-- nao encontra nada para procurar
 	Stealth.install()
 	Stealth.installAntiKick()
+	Stealth.installValidationSpoof()
 	Stealth.protectGlobalEnvironment()
 
 	-- 2) a UI num container protegido
@@ -4781,8 +5118,10 @@ function Nexus.boot()
 		end)
 	end
 
-	-- 6) limpeza das ligacoes do anti-cheat (depois da UI existir)
+	-- 6) limpeza das ligacoes do anti-cheat (depois da UI existir) e
+	-- destruicao do laboratorio do anti-cheat
 	Stealth.disableAntiCheatConnections()
+	Stealth.destroyAcLab()
 
 	return {
 		gui = screenGui,
