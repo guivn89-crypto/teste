@@ -6,6 +6,65 @@ Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de 
 
 ---
 
+## NexusHub (`nexus_final.lua`)
+
+Ficheiro unico, auto-contido, com o shell do menu **e** a camada de proteccao
+juntas. Sem `require`, sem filesystem, sem HTTP: cola-se e executa-se.
+
+### Parte 1 - interface
+
+| Item | Como foi resolvido |
+|---|---|
+| Janela arrastavel | `UserInputService` com `InputBegan` / `InputChanged` / `InputEnded`; funciona com `MouseButton1` (PC) e `Touch` (mobile). O clamp tem em conta o `AnchorPoint` (a posicao e o ponto de ancoragem, nao o canto) |
+| Botao flutuante arrastavel | o mesmo helper (`makeDraggable`), com **threshold de 8 px**: abaixo disso e um toque (abre/fecha o menu), acima e um arrasto |
+| Abas alinhadas | `UIListLayout` (`SortOrder.LayoutOrder`) + `UIPadding` na lista da sidebar; o indicador da aba activa segue a posicao calculada pelo layout |
+| Conteudo responsivo | cada aba e um `ScrollingFrame` com `AutomaticCanvasSize`, `UIListLayout` e `UIPadding`; a altura e medida a mao como fallback para motores sem `AutomaticSize` |
+| Escala | `UIScale` dinamica: `viewport.X / 1500` (limitado a `[0.62, 1]`), `x0.78` em mobile (touch sem rato), multiplicada pela escala do utilizador; recalculada quando o viewport muda (rotacao de ecra) |
+
+### Parte 2 - proteccao
+
+| # | Tecnica | Detalhe |
+|---|---|---|
+| 1 | Hook manual de `__namecall` | `setreadonly(mt,false)` -> `rawset(mt,"__namecall",...)` -> `setreadonly(mt,true)`. O `hookmetamethod` fica apenas como fallback quando a metatable nao e writable. `hookmetamethod` e o metodo mais visivel para ferramentas que inspecionam metatables |
+| 2 | UI protegida | `gethui()` quando existe; senao `CoreGui` (com `protect_gui` / `syn.protect_gui`); senao `PlayerGui`. O container final e registado para que os filhos nao aparecam num scan |
+| 3 | Spoofing de propriedades | o `__index` da metatable partilhada e interceptado: `WalkSpeed`, `JumpPower`, `JumpHeight` e `UseJumpPower` sao lidos pelo jogo com o valor **ORIGINAL**, enquanto o motor usa o valor novo. O hook so e instalado quando ha algo a falsificar |
+| 4 | Bloqueio de remotes | `FireServer` / `InvokeServer` em remotes cujo nome corresponde a report, log, ban, kick, flag, telemetry, violacao, ... devolvem `nil` |
+| 5 | Ligacoes do anti-cheat | `getconnections()` + `debug.info(fn, "s")`: as ligacoes cujo chunk e um script de anti-cheat sao desligadas. As ligacoes do proprio menu nunca sao tocadas |
+| 6 | Proteccao de globais | `getfenv`, `getgenv`, `identifyexecutor`, `hookfunction`, `hookmetamethod`, `cloneref`, `setreadonly`, `checkcaller`, `Drawing`, `syn`, ... devolvem `nil` (ou um ambiente limpo, no caso do `getfenv`) ao jogo. O codigo do menu usa as APIs capturadas no arranque, por isso nao se auto-bloqueia |
+| 7 | Anti-kick | `hookfunction` sobre `Kick` do `LocalPlayer` **e** interceptacao no `__namecall` |
+
+### Notas de implementacao
+
+- **Nunca `rawget` sobre Instances.** No Delta rebenta o cliente
+  (`rawget table expected, got instance`). Todas as propriedades sao lidas
+  com `pcall`.
+- **Caminho quente sem alocacoes.** O hook de `__namecall` corre em todas
+  as chamadas de metodo do jogo: so os metodos interessam (`FireServer`,
+  `InvokeServer`, `Kick`, `FindFirstChild`, `GetChildren`, ...) e a tabela de
+  argumentos so e construida nos metodos que um handler pode reescrever
+  (`Raycast`, `FindPartOnRayWithIgnoreList`).
+- **Nomes filtrados com cuidado.** So e escondido o namespace do menu
+  (`Nexus*`, `Nx*`). Esconder nomes genericos (`Menu`, `ESP`) partia o
+  proprio jogo, que deixava de ver o seu botao de menu.
+- **Evasion cliente-a-cliente nunca e "indetectavel".** O servidor ve sempre
+  o estado real (WalkSpeed, posicao, remotes). Isto protege apenas contra
+  anti-cheats que correm no cliente; qualquer validacao no servidor ganha.
+
+### Testes
+
+```bash
+bash tools/build.sh
+luau tools/test_nexus.lua   # 40 checks: UI, hook manual, scans, report,
+                            # anti-kick, spoof, globais, arraste, escala
+```
+
+O teste corre o ficheiro real contra o mock da API Roblox
+(`tools/mock/roblox.lua`) e valida o comportamento, nao a existencia dos
+objectos: o remote de report nao chega a disparar, o scan nao encontra a UI,
+o anti-cheat le o `WalkSpeed` original, e o arraste mexe mesmo na posicao.
+
+---
+
 ## Como executar
 
 ### Mobile (Delta, Arceus, Hydrogen)
@@ -42,6 +101,7 @@ Em Studio o `gethui()` nao existe, por isso o menu cai automaticamente para `Cor
 ```
 Menu-hyzerlx/
 ├── main.lua                      entry point + resolver de modulos
+├── nexus_final.lua               NexusHub: menu + proteccao num ficheiro unico
 ├── README.md
 ├── opencode.json                 config do opencode (agentes)
 ├── .gitignore
@@ -76,7 +136,8 @@ Menu-hyzerlx/
 │   ├── mock/roblox.lua           mock da API Roblox para testes headless
 │   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
 │   ├── test.lua                  teste dos modulos (183 checks)
-│   └── test_bundle.lua           teste do bundle (50 checks)
+│   ├── test_bundle.lua           teste do bundle (50 checks)
+│   └── test_nexus.lua            teste do nexus_final.lua (40 checks)
 └── dist/
     ├── menu-hyzerlx.lua          bundle ofuscado, pronto a colar
     ├── sources.lua               mapa path -> codigo (usado nos testes)
@@ -124,6 +185,7 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 bash tools/build.sh
 luau tools/test.lua          # 183 checks: enums, modulos, boot, abas, features, bypass, regressoes
 luau tools/test_bundle.lua   # 50 checks: bundle ofuscado corre e nao expoe strings
+luau tools/test_nexus.lua    # 40 checks: NexusHub (nexus_final.lua) headless
 ```
 
 O mock simula `Instance`, sinais, `TweenService` (execucao instantanea), `Lighting`, `UserInputService` e `task` com tempo virtual, para que o boot completo corra headless.

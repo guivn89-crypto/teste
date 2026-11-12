@@ -69,6 +69,18 @@ mkdir -p "$(dirname "$OUT")" "$(dirname "$SOURCES")"
   printf '\n}\n'
 } > "$SOURCES"
 
+# --------------------------------------------------- nexus_sources.lua
+# O ficheiro unico nexus_final.lua, como string, para os testes headless
+# poderem correr exactamente os mesmos bytes.
+if [[ -f "$ROOT/nexus_final.lua" ]]; then
+  {
+    printf -- '--[[ gerado por tools/build.sh -- nao editar a mao ]]\n'
+    printf 'return [====[\n'
+    cat "$ROOT/nexus_final.lua"
+    printf ']====]\n'
+  } > "$ROOT/dist/nexus_sources.lua"
+fi
+
 # ------------------------------------------------------------ bundle ofuscado
 # o meta guarda o payload cifrado para os testes headless poderem
 # descodificar e comparar com as fontes

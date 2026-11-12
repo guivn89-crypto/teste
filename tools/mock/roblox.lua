@@ -983,6 +983,37 @@ function Instance:WaitForChild(name)
 	return nil
 end
 
+-- remotes e Kick: existem no motor e sao usados pelos testes da camada de
+-- proteccao (bloqueio de report, anti-kick). Cada chamada e contada, para
+-- o teste poder distinguir "a chamada foi engolida" de "a chamada passou".
+function RAW.FireServer(self, ...)
+	local state = stateOf(self)
+	state.fireCount = (state.fireCount or 0) + 1
+	state.lastArgs = table.pack(...)
+end
+
+function RAW.InvokeServer(self, ...)
+	local state = stateOf(self)
+	state.invokeCount = (state.invokeCount or 0) + 1
+end
+
+function RAW.Kick(self, ...)
+	local state = stateOf(self)
+	state.kickCount = (state.kickCount or 0) + 1
+end
+
+function Instance:FireServer(...)
+	return callNamecall(self, "FireServer", ...)
+end
+
+function Instance:InvokeServer(...)
+	return callNamecall(self, "InvokeServer", ...)
+end
+
+function Instance:Kick(...)
+	return callNamecall(self, "Kick", ...)
+end
+
 -- eventos: em Roblox sao sinais (obj.Connect), nao metodos
 local EVENT_NAMES = {
 	"ChildAdded",

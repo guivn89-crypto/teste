@@ -40,3 +40,4 @@ Thumbs.db
 # Logs
 logs/
 *.log
+dist/nexus_sources.lua
