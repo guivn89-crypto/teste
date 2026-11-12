@@ -125,6 +125,11 @@ local API = {
 	setclipboard = execGlobal("setclipboard"),
 	Drawing = execGlobal("Drawing"),
 	protectgui = execGlobal("protectgui"),
+	-- "syn" e uma tabela com protect_gui / etc. E capturada aqui (e
+	-- nao procurada em runtime) porque depois de protectGlobalEnvironment
+	-- o nome "syn" no ambiente passa a devolver o guard, e sem checkcaller
+	-- o guard devolveria nil - o syn.protect_gui ficava indisponivel.
+	syn = execGlobal("syn"),
 }
 
 --- Chamada segura: qualquer erro e engolido.
@@ -773,7 +778,14 @@ local reportRemoteCache = setmetatable({}, { __mode = "k" })
 local spoofedTargets = setmetatable({}, { __mode = "k" })
 
 -- handlers de namecall (o silent aim reescreve argumentos)
+--
+-- A lista pode ter BURACOS (nil): remover um handler nao pode deslocar
+-- os ids dos restantes, porque esses ids ja foram dados a quem os
+-- registou. O hook salta os buracos (ver makeHook).
 Stealth.handlers = {}
+Stealth.handlerCount = 0
+Stealth.handlerMax = 0
+local handlerSeq = 0
 
 -- --------------------------------------------------------------- globais
 
@@ -1045,9 +1057,17 @@ local function installIndexHook()
 				if record ~= nil then
 					local spoofed = record[key]
 					if spoofed ~= nil then
-						-- false = a chamada e nossa (executor): devolvemos
-						-- o valor real. true/nil = o jogo esta a ler:
-						-- devolvemos o valor ORIGINAL.
+						-- A variavel chama-se "spoofed" mas guarda o valor
+						-- ORIGINAL (o que o anti-cheat deve ver). O valor
+						-- real esta no Humanoid.
+						--
+						-- isGameCaller():
+						--   false -> somos nos (o executor): devolve-se o
+						--             valor REAL (originalIndex)
+						--   true  -> e o jogo a ler: devolve-se o ORIGINAL
+						--   nil   -> nao ha checkcaller, nao se sabe quem
+						--             le: assume-se o jogo (e o nosso codigo
+						--             usa Stealth.readProp para o valor real)
 						if Stealth.isGameCaller() ~= false then
 							return spoofed
 						end
@@ -1193,15 +1213,19 @@ local function makeHook(getOld, getNameCallMethod)
 		end
 
 		-- handlers que reescrevem argumentos (silent aim)
-		local handlerCount = #Stealth.handlers
-		if handlerCount > 0 and ARG_METHODS[method] then
+		--
+		-- A lista pode ter buracos (um handler removido fica em nil), por
+		-- isso itera-se ate ao id maximo e saltam-se os vazios.
+		if Stealth.handlerCount > 0 and ARG_METHODS[method] then
 			local args = table.pack(...)
-			for index = 1, handlerCount do
+			for index = 1, Stealth.handlerMax do
 				local handler = Stealth.handlers[index]
-				local handled, newArgs = handler(self, method, args)
-				if handled and type(newArgs) == "table" then
-					local count = newArgs.n or #newArgs
-					return old(self, table.unpack(newArgs, 1, count))
+				if handler ~= nil then
+					local handled, newArgs = handler(self, method, args)
+					if handled and type(newArgs) == "table" then
+						local count = newArgs.n or #newArgs
+						return old(self, table.unpack(newArgs, 1, count))
+					end
 				end
 			end
 		end
@@ -1339,16 +1363,25 @@ function Stealth.install()
 end
 
 --- Regista um handler de namecall (devolve um id para remover).
+---
+--- O id e estavel: remover um handler nao altera os ids dos outros.
 function Stealth.onNameCall(handler)
-	table.insert(Stealth.handlers, handler)
-	return #Stealth.handlers
+	if type(handler) ~= "function" then
+		return nil
+	end
+	handlerSeq = handlerSeq + 1
+	Stealth.handlers[handlerSeq] = handler
+	Stealth.handlerCount = Stealth.handlerCount + 1
+	Stealth.handlerMax = handlerSeq
+	return handlerSeq
 end
 
 function Stealth.offNameCall(id)
-	if Stealth.handlers[id] == nil then
+	if type(id) ~= "number" or Stealth.handlers[id] == nil then
 		return false
 	end
-	table.remove(Stealth.handlers, id)
+	Stealth.handlers[id] = nil
+	Stealth.handlerCount = Stealth.handlerCount - 1
 	return true
 end
 
@@ -1628,7 +1661,7 @@ function Hud.protectGui(instance)
 	if instance == nil then
 		return false
 	end
-	local syn = API.syn or execGlobal("syn")
+	local syn = API.syn
 	if type(syn) == "table" and type(syn.protect_gui) == "function" then
 		if safeCall(function()
 			syn.protect_gui(instance)
@@ -3921,9 +3954,16 @@ function Window.create(screenGui, opts)
 	-- O botao de fechar esta dentro da barra: sem esta guarda, clicar
 	-- nele iniciava tambem o arraste (o InputBegan do filho corre antes
 	-- do do pai, por isso a flag e consumida no inicio do arraste).
+	--
+	-- A flag tem de voltar a false no fim do frame: se o utilizador
+	-- carregar no botao e largar fora dele, o MouseButton1Click nunca
+	-- dispara e a janela ficava (para sempre) sem poder ser arrastada.
 	local suppressDrag = false
 	closeBtn.InputBegan:Connect(function()
 		suppressDrag = true
+		task.defer(function()
+			suppressDrag = false
+		end)
 	end)
 
 	local windowDrag = makeDraggable(window, {

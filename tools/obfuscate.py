@@ -251,7 +251,10 @@ def encode_payload(text: str) -> str:
     return base64.b64encode(xored).decode("ascii")
 
 
-LOADER = '''local __HX_A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+# O loader e dividido em duas partes: o DECODER (base64 -> XOR -> inflate)
+# e o BODY (que consome os payloads). O ficheiro unico (NexusHub) usa o
+# mesmo decoder com um body mais simples.
+LOADER_DECODER = '''local __HX_A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local __HX_K = {key}
 
 local function __HX_B(s)
@@ -320,7 +323,9 @@ local function __HX_I(s)
 \tend
 \treturn table.concat(out)
 end
+'''
 
+LOADER_BODY = '''
 local __HX_P = {{
 {payloads}}}
 
@@ -353,6 +358,7 @@ return __HX_C()(__HX_S)
 '''
 
 
+
 def build(main_path, module_paths, out_path, meta_path=None):
     with open(main_path, "r", encoding="utf-8") as fh:
         main_src = fh.read()
@@ -370,7 +376,9 @@ def build(main_path, module_paths, out_path, meta_path=None):
         mini = _strip_comments_and_collapse(src)
         payloads.append(encode_payload(path + "\1" + mini))
 
-    body = LOADER.format(key=KEY, payloads=",\n\t".join('"%s"' % p for p in payloads))
+    body = LOADER_DECODER.format(key=KEY) + LOADER_BODY.format(
+        payloads=",\n\t".join('"%s"' % p for p in payloads)
+    )
 
     header = (
         "--[[\n"
@@ -395,6 +403,57 @@ def build(main_path, module_paths, out_path, meta_path=None):
                     fh.write(",\n")
                 fh.write('    "%s"' % payload)
             fh.write("\n  },\n}\n")
+
+
+# ------------------------------------------------------- ficheiro unico
+#
+# O NexusHub (nexus_final.lua) e um script auto-contido: nao tem tabela
+# de modulos nem fabrica. O loader e o mesmo decoder, mas o body e uma
+# linha: descodifica e executa.
+SINGLE_BODY = '''
+local __HX_P = "{payload}"
+
+-- o codigo e descodificado em memoria e executado: nenhuma string do
+-- ficheiro original fica legivel no bundle
+local __HX_S = __HX_I(__HX_X(__HX_B(__HX_P), __HX_K))
+
+-- devolve o resultado do script (a instancia do menu), para que os
+-- testes headless possam inspeccionar o que foi construido
+return loadstring(__HX_S, "@nexus")()
+'''
+
+
+def build_single(source_path, out_path, meta_path=None):
+    """Ofusca um ficheiro unico e auto-contido.
+
+    Ao contrario do bundle com modulos, nao ha fabrica nem tabela de
+    fontes: o ficheiro e um script que se executa de imediato.
+    """
+    with open(source_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+
+    mini = _strip_comments_and_collapse(src)
+    payload = encode_payload(mini)
+
+    body = LOADER_DECODER.format(key=KEY) + SINGLE_BODY.format(payload=payload)
+
+    header = (
+        "--[[\n"
+        "    NexusHub :: bundle ofuscado (loader + payload cifrado)\n"
+        "    Gerado por tools/obfuscate.py - nao editar a mao.\n"
+        "    Build: bash tools/build.sh\n"
+        "]]\n\n"
+    )
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(header + body)
+
+    if meta_path:
+        with open(meta_path, "w", encoding="utf-8") as fh:
+            fh.write("--[[ gerado por tools/obfuscate.py -- nao editar a mao ]]\n")
+            fh.write("return {\n")
+            fh.write("  key = %d,\n" % KEY)
+            fh.write('  payload = "%s"\n' % payload)
+            fh.write("}\n")
 
 
 def selftest():
@@ -427,19 +486,31 @@ def main():
     parser.add_argument("--out", default="dist/menu-hyzerlx.lua")
     parser.add_argument("--meta", default="")
     parser.add_argument("--selftest", action="store_true")
+    parser.add_argument(
+        "--single",
+        default="",
+        help="ofusca um ficheiro unico e auto-contido (ex: nexus_final.lua)",
+    )
     args = parser.parse_args()
 
     if args.selftest:
         return selftest()
-
-    with open(args.modules, "r", encoding="utf-8") as fh:
-        modules = [line.strip() for line in fh if line.strip() and not line.startswith("#")]
 
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     meta_path = None
     if args.meta:
         meta_path = args.meta
         os.makedirs(os.path.dirname(meta_path) or ".", exist_ok=True)
+
+    if args.single:
+        build_single(args.single, args.out, meta_path)
+        size = os.path.getsize(args.out)
+        print("bundle ofuscado: %s (%d bytes)" % (args.out, size))
+        return 0
+
+    with open(args.modules, "r", encoding="utf-8") as fh:
+        modules = [line.strip() for line in fh if line.strip() and not line.startswith("#")]
+
     build(args.main, modules, args.out, meta_path)
     size = os.path.getsize(args.out)
     print("bundle ofuscado: %s (%d bytes)" % (args.out, size))

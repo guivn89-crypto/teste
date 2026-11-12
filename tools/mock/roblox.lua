@@ -1149,10 +1149,30 @@ end
 --- No Roblox os callbacks recebem SO o InputObject (nao a instancia):
 ---     frame.InputBegan:Connect(function(input) ... end)
 --- Passar a instancia como primeiro argumento mudava o codigo testado.
+---
+--- O InputBegan/InputEnded PROPAGAM para os ancestrais: no motor, um
+--- clique num botao dentro de uma barra tambem chega a barra (e a
+--- janela). Sem esta propagacao, o codigo que protege o arraste de um
+--- botao dentro da barra nunca era exercido nos testes.
 function Instance:fire(eventName, ...)
 	local signal = field(self, "_signals")
 	if signal and signal[eventName] then
 		signal[eventName]:fire(...)
+	end
+
+	-- propagacao aos ancestrais (como o motor)
+	if eventName ~= "InputBegan" and eventName ~= "InputEnded" then
+		return
+	end
+	local current = field(self, "Parent")
+	local guard = 0
+	while current ~= nil and guard < 16 do
+		guard = guard + 1
+		local parentSignal = field(current, "_signals")
+		if parentSignal and parentSignal[eventName] then
+			parentSignal[eventName]:fire(...)
+		end
+		current = field(current, "Parent")
 	end
 end
 

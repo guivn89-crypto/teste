@@ -25,6 +25,7 @@ out/
 dist/*.source.lua
 dist/sources.lua
 dist/payload.lua
+dist/nexus_payload.lua
 
 # Editor
 .vscode/

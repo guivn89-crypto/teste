@@ -54,14 +54,47 @@ juntas. Sem `require`, sem filesystem, sem HTTP: cola-se e executa-se.
 
 ```bash
 bash tools/build.sh
-luau tools/test_nexus.lua   # 40 checks: UI, hook manual, scans, report,
-                            # anti-kick, spoof, globais, arraste, escala
+luau tools/test_nexus.lua   # 46 checks: UI, hook manual, scans, report,
+                            # anti-kick, spoof, globais, arraste, escala,
+                            # regressoes do botao de fechar e dos handlers
 ```
 
 O teste corre o ficheiro real contra o mock da API Roblox
 (`tools/mock/roblox.lua`) e valida o comportamento, nao a existencia dos
 objectos: o remote de report nao chega a disparar, o scan nao encontra a UI,
 o anti-cheat le o `WalkSpeed` original, e o arraste mexe mesmo na posicao.
+
+### Bugs corrigidos na auditoria
+
+| # | Bug | Sintoma | Correccao |
+|---|---|---|---|
+| 1 | A flag que impede o botao de fechar iniciar o arraste nunca voltava a `false` (so o `MouseButton1Click` a repunha) | ao carregar no fechar e largar fora dele, a janela ficava **sem poder ser arrastada** | a flag e reposta em `task.defer` (fim do frame), seja qual for a forma como o clique termina |
+| 2 | `Stealth.offNameCall` usava `table.remove` | remover um handler deslocava os ids dos restantes, que passavam a apontar para o handler errado | os ids ficam estaveis: remover marca o slot como `nil` e o hook salta os buracos |
+| 3 | `syn` nao era capturado no arranque | `syn.protect_gui` dependia do `checkcaller` existir (depois de proteger os globais, o nome `syn` devolvia o guard) | `syn` passa a ser capturado em `API`, como as outras APIs do executor |
+
+O `mock` tambem foi corrigido: o `InputBegan`/`InputEnded` **propagam para os
+ancestrais**, como no motor. Sem essa propagacao, a proteccao do arraste
+nunca era exercida nos testes (e o bug 1 passava despercebido).
+
+### O bundle ofuscado do NexusHub
+
+`dist/nexus.lua` e o `nexus_final.lua` ofuscado (mesmo decoder do bundle
+com modulos: LZ77 -> complemento byte-a-byte -> base64). O ficheiro e
+auto-contido: cola-se e executa-se.
+
+```bash
+luau tools/test_nexus_bundle.lua   # 42 checks
+```
+
+O teste carrega os bytes exactos do bundle, confirma que nao expoe nenhuma
+string do codigo original (nomes de features, APIs de executor, nomes de
+executor), descodifica o payload e compara as assinaturas com a fonte, e
+s corre o bundle de facto: a UI e construida, o hook e instalado
+manualmente, o report e bloqueado, o scan nao encontra a UI, o `Kick` e
+engolido, o anti-cheat ve o `WalkSpeed` original e a janela arrasta.
+
+Corre tambem num ambiente de executor (APIs fora de `_G`), que e o cenario
+real do Delta/Synapse.
 
 ---
 
@@ -75,6 +108,14 @@ o anti-cheat le o `WalkSpeed` original, e o arraste mexe mesmo na posicao.
 O ficheiro e auto-contido: nao precisa de filesystem, HTTP ou assets externos. Cola e executa.
 
 ### Link directo (o bundle ofuscado)
+
+NexusHub (o ficheiro unico, menu + proteccao):
+
+```
+https://raw.githubusercontent.com/guivn56/teste/main/dist/nexus.lua
+```
+
+Menu-hyzerlx (bundle com os 17 modulos):
 
 ```
 https://raw.githubusercontent.com/guivn56/teste/main/dist/menu-hyzerlx.lua
@@ -130,16 +171,18 @@ Menu-hyzerlx/
 │       ├── anim.lua              TweenService + easings
 │       └── state.lua             estado dos toggles + listeners
 ├── tools/
-│   ├── build.sh                  gera dist/menu-hyzerlx.lua
+│   ├── build.sh                  gera dist/menu-hyzerlx.lua e dist/nexus.lua
 │   ├── obfuscate.py              ofuscador (LZ77 + cifra + base64)
 │   ├── modules.txt               manifesto dos 17 modulos
 │   ├── mock/roblox.lua           mock da API Roblox para testes headless
 │   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
 │   ├── test.lua                  teste dos modulos (183 checks)
 │   ├── test_bundle.lua           teste do bundle (50 checks)
-│   └── test_nexus.lua            teste do nexus_final.lua (40 checks)
+│   ├── test_nexus.lua            teste do nexus_final.lua (46 checks)
+│   └── test_nexus_bundle.lua     teste do bundle do nexus (42 checks)
 └── dist/
     ├── menu-hyzerlx.lua          bundle ofuscado, pronto a colar
+    ├── nexus.lua                 NexusHub ofuscado, pronto a colar
     ├── sources.lua               mapa path -> codigo (usado nos testes)
     └── menu-hyzerlx.lua.map.json sha256 por modulo
 ```
@@ -155,8 +198,10 @@ bash tools/build.sh
 Gera:
 
 - `dist/menu-hyzerlx.lua` — ficheiro unico, auto-contido, ofuscado, pronto a colar no executor
+- `dist/nexus.lua` — o NexusHub ofuscado (ficheiro unico auto-contido), pronto a colar
 - `dist/sources.lua` — mapa `path -> codigo Luau` (usado nos testes)
 - `dist/menu-hyzerlx.lua.map.json` — sha256 de cada modulo
+- `dist/nexus.lua.map.json` — sha256 da fonte e do bundle do nexus
 
 `tools/modules.txt` e a fonte unica de verdade da lista de modulos: e consumed tanto pelo `build.sh` como pelo `obfuscate.py`.
 
@@ -185,7 +230,8 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 bash tools/build.sh
 luau tools/test.lua          # 183 checks: enums, modulos, boot, abas, features, bypass, regressoes
 luau tools/test_bundle.lua   # 50 checks: bundle ofuscado corre e nao expoe strings
-luau tools/test_nexus.lua    # 40 checks: NexusHub (nexus_final.lua) headless
+luau tools/test_nexus.lua    # 46 checks: NexusHub (nexus_final.lua) headless
+luau tools/test_nexus_bundle.lua # 42 checks: bundle do NexusHub ofuscado
 ```
 
 O mock simula `Instance`, sinais, `TweenService` (execucao instantanea), `Lighting`, `UserInputService` e `task` com tempo virtual, para que o boot completo corra headless.

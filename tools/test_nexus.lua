@@ -314,6 +314,80 @@ check("a escala do utilizador e aplicada", menu.uiScale.Scale < 1, menu.uiScale.
 check("getScale devolve o valor", menu.getScale() == 0.8)
 
 -- --------------------------------------------------------------------
+-- 9) regressao: o botao de fechar nao pode PRESAR o arraste
+--
+-- O InputBegan do botao de fechar corre antes do do pai (a barra), por
+-- isso a flag de supressao e posta. Se a flag nao voltar a false, a
+-- janela ficava sem poder ser arrastada - e o botao de fechar esta
+-- dentro da barra, ou seja, no sitio de onde se arrasta.
+-- --------------------------------------------------------------------
+
+-- o botao de fechar e o unico TextButton da barra superior
+local closeBtn = findByClass(menu.chrome, "TextButton")
+if closeBtn == nil then
+	-- o nome pode diferir: procura qualquer botao dentro da barra
+	for _, child in ipairs(menu.chrome.Children) do
+		if child.ClassName == "TextButton" then
+			closeBtn = child
+			break
+		end
+	end
+end
+
+if closeBtn ~= nil then
+	local posBefore = window.Position.X.Offset
+	-- pressiona no botao de fechar e larga FORA dele: o MouseButton1Click
+	-- nao dispara, e a flag tem de ser reposta na mesma
+	closeBtn:fire("InputBegan", input(Enum.UserInputType.MouseButton1, 100, 100))
+	UIS.InputEnded:fire(input(Enum.UserInputType.MouseButton1, 100, 100))
+	-- deixa o scheduler correr (a flag e reposta em task.defer)
+	env.__mock.pump(0.05)
+
+	local posAfterPress = window.Position.X.Offset
+	menu.chrome:fire("InputBegan", input(Enum.UserInputType.MouseButton1, 100, 100))
+	UIS.InputChanged:fire(input(Enum.UserInputType.MouseMovement, 160, 140))
+	UIS.InputEnded:fire(input(Enum.UserInputType.MouseButton1, 160, 140))
+	check("a janela continua arrastavel depois de tocar no fechar",
+		window.Position.X.Offset ~= posAfterPress,
+		window.Position)
+else
+	check("o botao de fechar foi encontrado", false)
+end
+
+-- --------------------------------------------------------------------
+-- 10) regressao: os ids dos handlers de namecall sao estaveis
+--
+-- Remover um handler nao pode deslocar os ids dos restantes (o
+-- table.remove antigo invalidava-os).
+-- --------------------------------------------------------------------
+
+local handlerCalls = 0
+local idA = stealth.onNameCall(function()
+	handlerCalls = handlerCalls + 1
+	return false, nil
+end)
+local idB = stealth.onNameCall(function()
+	handlerCalls = handlerCalls + 1
+	return false, nil
+end)
+
+check("os ids dos handlers sao distintos", idA ~= idB, idA)
+check("remover o primeiro handler funciona", stealth.offNameCall(idA) == true)
+check("o id do segundo handler continua valido", stealth.offNameCall(idB) == true)
+check("remover um handler ja removido falha", stealth.offNameCall(idA) == false)
+check("a lista de handlers ficou vazia", stealth.handlerCount == 0, stealth.handlerCount)
+
+-- o hook nao pode rebentar com buracos na lista
+local rayEnv = env
+local camera = rayEnv.game:GetService("Workspace"):FindFirstChild("Camera")
+if camera ~= nil then
+	local okRay = pcall(function()
+		camera:Raycast(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1))
+	end)
+	check("o hook aguenta a lista de handlers com buracos", okRay)
+end
+
+-- --------------------------------------------------------------------
 -- resultado
 -- --------------------------------------------------------------------
 
