@@ -6,6 +6,52 @@ Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de 
 
 ---
 
+## AirflowUI (`airflowui/`)
+
+Menu construido com a **AirFlowLibrary** (`/sdcard/Download/AirFlowLibrary.luau`),
+com o layout do **BBC Hub**: cada aba tem duas colunas lado a lado, cada
+secao tem o seu cabecalho e a logica pesada fica em marcadores.
+
+### Link RAW (o artefacto)
+
+```
+https://raw.githubusercontent.com/guivn56/teste/main/dist/airflowui.lua
+```
+
+Um ficheiro, sem `require`, sem a pasta `tabs/` no telemóvel: as 6 abas
+vao embutidas. A biblioteca continua a ser lida do caminho de sempre.
+
+### Abas
+
+| Aba | Coluna esquerda | Coluna direita |
+|---|---|---|
+| **COMBAT** | AIM | GUN · TRIGGERBOT · KILL AURA |
+| **PLAYERS** | PLAYERS ESP | ITEMS ESP · RADAR |
+| **VISUALS** | WORLD | PLAYER · CROSSHAIR |
+| **MISC** | MISC · SOUNDS | DETECT · VAULT SORT · INVENTORY VIEWER |
+| **UTILITY** | LOOT · LOOT RANGE | MOVEMENT · FREECAM · BOSS CHECKER |
+| **SETTINGS** | UI | KEYBINDS · CONFIG |
+
+### Como uma aba e feita
+
+Cada ficheiro em `airflowui/tabs/` devolve `function(ctx)` e recebe
+`ctx = {Library, window, Settings, plainColumn}`. O `Settings` e
+partilhado por todas as abas; a logica entra em marcadores
+(`-- [LOGICA ... AQUI]`).
+
+### Build
+
+```
+python3 airflowui/build.py
+```
+
+Escreve `dist/airflowui.lua` (o bundle), `dist/airflowui.lua.map.json`
+(sha256 por modulo e do bundle) e `dist/airflowui.lua.source.lua` (a
+fonte em claro, para os testes correrem os mesmos bytes). O build e
+determinista.
+
+---
+
 ## NexusHub (`src/`)
 
 O NexusHub vive em `src/`, partido em 4 modulos (`ui`, `visuals`, `combat`,
