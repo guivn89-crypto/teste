@@ -1,5 +1,5 @@
 --[[
-    src/features/protect.lua
+    legacy/features/protect.lua
     Camada de proteccao do executor: hook manual de __namecall, bloqueio de
     scans, proteccao de getfenv, anti-kick e bloqueio de report.
 
@@ -17,8 +17,8 @@
     nao e writable.
 ]]
 
-local Compat = require("src/ui/compat")
-local Features = require("src/features/registry")
+local Compat = require("legacy/ui/compat")
+local Features = require("legacy/features/registry")
 
 local Protect = {}
 

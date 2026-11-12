@@ -1,5 +1,5 @@
 --[[
-    src/init.lua
+    legacy/init.lua
     Bootstrap do Menu-hyzerlx: cria a ScreenGui, corre a intro e monta as abas.
 
     Este modulo Nao instala o require: essa responsabilidade e do entry point
@@ -11,18 +11,18 @@ local Init = {}
 --- Arranca o menu.
 --- @return table {gui, menu, env, hud}
 function Init.boot()
-	local Compat = require("src/ui/compat")
-	local Intro = require("src/ui/intro")
-	local Window = require("src/ui/window")
-	local Tabs = require("src/ui/tabs")
-	local Notify = require("src/ui/notify")
-	local Theme = require("src/ui/theme")
-	local Widgets = require("src/ui/widgets")
+	local Compat = require("legacy/ui/compat")
+	local Intro = require("legacy/ui/intro")
+	local Window = require("legacy/ui/window")
+	local Tabs = require("legacy/ui/tabs")
+	local Notify = require("legacy/ui/notify")
+	local Theme = require("legacy/ui/theme")
+	local Widgets = require("legacy/ui/widgets")
 
 	-- a proteccao e a primeira coisa: o hook de __namecall e global e tem de
 	-- estar activo antes de a UI existir, senao ha uma janela em que um
 	-- scan consegue encontrar o nosso container
-	local Protect = require("src/features/protect")
+	local Protect = require("legacy/features/protect")
 	-- o hook e global: tem de estar activo antes de a UI existir, senao ha
 	-- uma janela em que um scan encontra o nosso container
 	Protect.install()
@@ -30,12 +30,12 @@ function Init.boot()
 	Protect.installGetfenvGuard()
 
 	-- importa os modulos de features para registarem os seus descriptors
-	require("src/features/visuals")
-	require("src/features/combat")
-	require("src/features/settings")
-	require("src/features/misc")
+	require("legacy/features/visuals")
+	require("legacy/features/combat")
+	require("legacy/features/settings")
+	require("legacy/features/misc")
 
-	local Settings = require("src/features/settings")
+	local Settings = require("legacy/features/settings")
 
 	local screenGui, hudSource = Compat.createScreenGui("MenuHyzerlx")
 	local env = Compat.detect()

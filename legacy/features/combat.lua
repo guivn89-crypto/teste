@@ -1,5 +1,5 @@
 --[[
-    src/features/combat.lua
+    legacy/features/combat.lua
     Combate PvP: Silent Aim, Aimbot suave e Hitbox Expander.
 
     Humanizacao (para nao parecer um bot):
@@ -13,10 +13,10 @@
     cada N frames, com o alvo guardado entre frames.
 ]]
 
-local Compat = require("src/ui/compat")
-local Features = require("src/features/registry")
-local Notify = require("src/ui/notify")
-local Protect = require("src/features/protect")
+local Compat = require("legacy/ui/compat")
+local Features = require("legacy/features/registry")
+local Notify = require("legacy/ui/notify")
+local Protect = require("legacy/features/protect")
 
 local Players = Compat.cloneRef(Compat.getService("Players"))
 local RunService = Compat.cloneRef(Compat.getService("RunService"))

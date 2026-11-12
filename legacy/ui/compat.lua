@@ -1,5 +1,5 @@
 --[[
-    src/ui/compat.lua
+    legacy/ui/compat.lua
     Camada de compatibilidade entre executores (PC e Mobile).
 
     Cobre:

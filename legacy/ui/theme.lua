@@ -1,5 +1,5 @@
 --[[
-    src/ui/theme.lua
+    legacy/ui/theme.lua
     Tokens visuais do Menu-hyzerlx: cor, tipografia, metricas, spacing.
 
     Em Roblox nao existe backdrop-filter. O glassmorphism aqui e construido

@@ -1,5 +1,5 @@
 --[[
-    src/features/visuals.lua
+    legacy/features/visuals.lua
     ESP (Drawing API: Box, Name, Health) + Fullbright + No Fog.
 
     O ESP usa a Drawing API do executor, que e mais leve que instâncias
@@ -11,10 +11,10 @@
     o efeito desaparece em segundos.
 ]]
 
-local Compat = require("src/ui/compat")
-local Features = require("src/features/registry")
-local Notify = require("src/ui/notify")
-local Protect = require("src/features/protect")
+local Compat = require("legacy/ui/compat")
+local Features = require("legacy/features/registry")
+local Notify = require("legacy/ui/notify")
+local Protect = require("legacy/features/protect")
 
 local Players = Compat.cloneRef(Compat.getService("Players"))
 local RunService = Compat.cloneRef(Compat.getService("RunService"))

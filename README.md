@@ -6,10 +6,12 @@ Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de 
 
 ---
 
-## NexusHub (`nexus_final.lua`)
+## NexusHub (`src/`)
 
-Ficheiro unico, auto-contido, com o shell do menu **e** a camada de proteccao
-juntas. Sem `require`, sem filesystem, sem HTTP: cola-se e executa-se.
+O NexusHub vive em `src/`, partido em 4 modulos (`ui`, `visuals`, `combat`,
+`main`). O `build.sh` junta-os num unico ficheiro ofuscado
+(`dist/nexus_bundle.lua`): sem `require`, sem filesystem, sem HTTP - cola-se
+e executa-se.
 
 ### Camadas de evasão
 
@@ -103,7 +105,7 @@ Settings.walk_speed = 16
 
 ```bash
 bash tools/build.sh
-luau tools/test_nexus.lua   # 106 checks: interface definitiva (abas, seccoes,
+luau tools/test_nexus.lua   # 114 checks: interface definitiva (abas, seccoes,
                             # ScrollingFrame, Settings, dropdown/cor/keybind, FOV
                             # Circle, watermark, mobile vs PC), hook manual +
                             # newcclosure, scans, report, anti-kick, spoof, getfenv
@@ -130,12 +132,12 @@ nunca era exercida nos testes (e o bug 1 passava despercebido).
 
 ### O bundle ofuscado do NexusHub
 
-`dist/nexus.lua` e o `nexus_final.lua` ofuscado (mesmo decoder do bundle
-com modulos: LZ77 -> complemento byte-a-byte -> base64). O ficheiro e
-auto-contido: cola-se e executa-se.
+`dist/nexus_bundle.lua` e o `src/` concatenado e ofuscado (mesmo decoder do
+bundle com modulos: LZ77 -> complemento byte-a-byte -> base64). O ficheiro
+e auto-contido: cola-se e executa-se.
 
 ```bash
-luau tools/test_nexus_bundle.lua   # 42 checks
+luau tools/test_nexus_bundle.lua   # 54 checks
 ```
 
 O teste carrega os bytes exactos do bundle, confirma que nao expoe nenhuma
@@ -161,10 +163,10 @@ O ficheiro e auto-contido: nao precisa de filesystem, HTTP ou assets externos. C
 
 ### Link directo (o bundle ofuscado)
 
-NexusHub (o ficheiro unico, menu + proteccao):
+NexusHub (o bundle dos 4 modulos de `src/`):
 
 ```
-https://raw.githubusercontent.com/guivn56/teste/main/dist/nexus.lua
+https://raw.githubusercontent.com/guivn56/teste/main/dist/nexus_bundle.lua
 ```
 
 Menu-hyzerlx (bundle com os 17 modulos):
@@ -193,8 +195,13 @@ Em Studio o `gethui()` nao existe, por isso o menu cai automaticamente para `Cor
 
 ```
 Menu-hyzerlx/
-├── main.lua                      entry point + resolver de modulos
-├── nexus_final.lua               NexusHub: menu + proteccao num ficheiro unico
+├── build.sh                      junta src/ num unico ficheiro (dist/nexus_bundle.lua)
+├── main.lua                      entry point do menu-hyzerlx (legado)
+├── src/                          o NexusHub, partido em 4 modulos
+│   ├── ui.lua                    tema verde neon, widgets, janela, abas, arrastar
+│   ├── visuals.lua               ESP (jogador, NPC, loot, crate), Fullbright
+│   ├── combat.lua                aimbot, FOV Circle, silent aim
+│   └── main.lua                  proteccao, Settings, features, arranque
 ├── README.md
 ├── opencode.json                 config do opencode (agentes)
 ├── .gitignore
@@ -223,20 +230,50 @@ Menu-hyzerlx/
 │       ├── anim.lua              TweenService + easings
 │       └── state.lua             estado dos toggles + listeners
 ├── tools/
-│   ├── build.sh                  gera dist/menu-hyzerlx.lua e dist/nexus.lua
+│   ├── build.sh                  gera dist/menu-hyzerlx.lua (menu legado)
+│   ├── deps.py                   mapa das dependencias entre os modulos de src/
 │   ├── obfuscate.py              ofuscador (LZ77 + cifra + base64)
 │   ├── modules.txt               manifesto dos 17 modulos
 │   ├── mock/roblox.lua           mock da API Roblox para testes headless
 │   ├── enum_check.lua            verifica os membros de Enum contra o Roblox
 │   ├── test.lua                  teste dos modulos (183 checks)
 │   ├── test_bundle.lua           teste do bundle (50 checks)
-│   ├── test_nexus.lua            teste do nexus_final.lua (106 checks)
+│   ├── test_nexus.lua            teste do bundle de src/ (114 checks)
 │   └── test_nexus_bundle.lua     teste do bundle do nexus (42 checks)
 └── dist/
-    ├── menu-hyzerlx.lua          bundle ofuscado, pronto a colar
-    ├── nexus.lua                 NexusHub ofuscado, pronto a colar
+    ├── menu-hyzerlx.lua          bundle ofuscado do menu legado
+    ├── nexus_bundle.lua          NexusHub ofuscado, pronto a colar
     ├── sources.lua               mapa path -> codigo (usado nos testes)
     └── menu-hyzerlx.lua.map.json sha256 por modulo
+```
+
+### O NexusHub em 4 modulos
+
+O `src/` e o codigo do NexusHub, partido por responsabilidade. O
+`build.sh` concatena-os (pela ordem abaixo) num unico ficheiro e
+ofusca-o: o Delta recebe sempre um script so, mas o codigo continua
+editavel no GitHub.
+
+| Ficheiro | O que tem |
+|---|---|
+| `src/ui.lua` | tema verde neon, animacoes, icones, toasts, widgets (toggle, slider, dropdown, cor, keybind), compatibilidade de HUD e a janela (abas, arrastar, UIScale) |
+| `src/visuals.lua` | ESP de jogador, NPC, loot, crate, extraccao, Fullbright, No Fog, mira customizada |
+| `src/combat.lua` | aimbot (smooth, FOV, team check, target selection, prediction, auto shoot, sticky aim), silent aim, gun mods e o FOV Circle |
+| `src/main.lua` | camada de proteccao (anti-kick, remotes), tabela `Settings`, registo de features e o arranque |
+
+Duas regras para nao partir nada quando se edita:
+
+1. **A ordem de concatenacao e a ordem de execucao.** O `build.sh` junta
+   `ui` -> `visuals` -> `combat` -> `main`.
+2. **O que e partilhado vive na camada de base.** `Runtime`, `camera()`,
+   `Theme`, `Anim`, `Widgets` e os servicos estao em `src/ui.lua`; o
+   `Stealth` e o `Features` sao globais (partilhados com a interface).
+   `tools/deps.py` mapeia as dependencias entre os modulos.
+
+O `src/combat.lua` tem o marcador do silent aim:
+
+```lua
+-- [LOGICA SILENT AIM AQUI]
 ```
 
 ---
@@ -244,18 +281,22 @@ Menu-hyzerlx/
 ## Build
 
 ```bash
-bash tools/build.sh
+bash build.sh          # o NexusHub (src/ -> dist/nexus_bundle.lua)
+bash tools/build.sh    # o menu-hyzerlx legado (legacy/ -> dist/menu-hyzerlx.lua)
 ```
 
-Gera:
+O `build.sh` da raiz:
 
-- `dist/menu-hyzerlx.lua` — ficheiro unico, auto-contido, ofuscado, pronto a colar no executor
-- `dist/nexus.lua` — o NexusHub ofuscado (ficheiro unico auto-contido), pronto a colar
-- `dist/sources.lua` — mapa `path -> codigo Luau` (usado nos testes)
-- `dist/menu-hyzerlx.lua.map.json` — sha256 de cada modulo
-- `dist/nexus.lua.map.json` — sha256 da fonte e do bundle do nexus
+- junta `src/ui.lua`, `src/visuals.lua`, `src/combat.lua` e `src/main.lua`
+- ofusca o resultado (o mesmo `tools/obfuscate.py` do outro bundle)
+- gera `dist/nexus_bundle.lua` (o artefacto para colar no Delta),
+  `dist/nexus_bundle.lua.source.lua` (os bytes exactos, para os testes) e
+  `dist/nexus_bundle.lua.map.json` (sha256 de cada modulo)
 
-`tools/modules.txt` e a fonte unica de verdade da lista de modulos: e consumed tanto pelo `build.sh` como pelo `obfuscate.py`.
+O `tools/build.sh` gera o bundle do menu legado: `dist/menu-hyzerlx.lua`,
+`dist/sources.lua` e `dist/menu-hyzerlx.lua.map.json`. O
+`tools/modules.txt` e a fonte unica de verdade da lista de modulos do
+legado: e consumido tanto pelo `build.sh` como pelo `obfuscate.py`.
 
 ### Ofuscacao
 
@@ -282,8 +323,8 @@ Os testes correm em Luau CLI contra um mock da API Roblox (`tools/mock/roblox.lu
 bash tools/build.sh
 luau tools/test.lua          # 183 checks: enums, modulos, boot, abas, features, bypass, regressoes
 luau tools/test_bundle.lua   # 50 checks: bundle ofuscado corre e nao expoe strings
-luau tools/test_nexus.lua    # 106 checks: NexusHub (nexus_final.lua) headless
-luau tools/test_nexus_bundle.lua # 42 checks: bundle do NexusHub ofuscado
+luau tools/test_nexus.lua    # 114 checks: NexusHub (src/ concatenado) headless
+luau tools/test_nexus_bundle.lua # 54 checks: bundle do NexusHub ofuscado
 ```
 
 O mock simula `Instance`, sinais, `TweenService` (execucao instantanea), `Lighting`, `UserInputService` e `task` com tempo virtual, para que o boot completo corra headless.

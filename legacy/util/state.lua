@@ -1,5 +1,5 @@
 --[[
-    src/util/state.lua
+    legacy/util/state.lua
     Estado global do menu: valores de toggles/sliders + listeners.
 
     Modulo singleton (sem .new). Use:

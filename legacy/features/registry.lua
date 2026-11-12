@@ -1,5 +1,5 @@
 --[[
-    src/features/registry.lua
+    legacy/features/registry.lua
     Regista as features por aba. Cada feature e um descriptor consumed pela
     UI (Widgets) e pelo runtime.
 ]]

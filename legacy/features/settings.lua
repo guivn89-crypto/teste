@@ -1,13 +1,13 @@
 --[[
-    src/features/settings.lua
+    legacy/features/settings.lua
     Preferencias do proprio menu: escala da UI, opacidade, animacoes, FPS.
 ]]
 
 local RunService = game:GetService("RunService")
 
-local Features = require("src/features/registry")
-local Anim = require("src/util/anim")
-local Notify = require("src/ui/notify")
+local Features = require("legacy/features/registry")
+local Anim = require("legacy/util/anim")
+local Notify = require("legacy/ui/notify")
 
 local Settings = {}
 

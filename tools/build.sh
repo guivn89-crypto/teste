@@ -69,47 +69,6 @@ mkdir -p "$(dirname "$OUT")" "$(dirname "$SOURCES")"
   printf '\n}\n'
 } > "$SOURCES"
 
-# --------------------------------------------------- nexus_sources.lua
-# O ficheiro unico nexus_final.lua, como string, para os testes headless
-# poderem correr exactamente os mesmos bytes.
-if [[ -f "$ROOT/nexus_final.lua" ]]; then
-  {
-    printf -- '--[[ gerado por tools/build.sh -- nao editar a mao ]]\n'
-    printf 'return [====[\n'
-    cat "$ROOT/nexus_final.lua"
-    printf ']====]\n'
-  } > "$ROOT/dist/nexus_sources.lua"
-
-  # ------------------------------------------------------- bundle do nexus
-  # O NexusHub e auto-contido: ofuscado, fica um ficheiro unico pronto a
-  # colar no executor. E o artefacto publicado (link RAW).
-  NEXUS_OUT="$ROOT/dist/nexus.lua"
-  NEXUS_META="$ROOT/dist/nexus_payload.lua"
-
-  python3 "$ROOT/tools/obfuscate.py" \
-    --single "$ROOT/nexus_final.lua" \
-    --out "$NEXUS_OUT" \
-    --meta "$NEXUS_META"
-
-  # o bundle como string: permite correr exactamente os mesmos bytes nos testes
-  {
-    printf -- '--[[ gerado por tools/build.sh -- nao editar a mao ]]\n'
-    printf 'return [====[\n'
-    cat "$NEXUS_OUT"
-    printf ']====]\n'
-  } > "$ROOT/dist/nexus.lua.source.lua"
-
-  # manifest do nexus
-  {
-    printf '{\n'
-    printf '  "artifact": "nexus",\n'
-    printf '  "obfuscated": true,\n'
-    printf '  "source_sha256": "%s",\n' "$(sha256sum "$ROOT/nexus_final.lua" | cut -d' ' -f1)"
-    printf '  "bundle_sha256": "%s"\n' "$(sha256sum "$NEXUS_OUT" | cut -d' ' -f1)"
-    printf '}\n'
-  } > "$NEXUS_OUT.map.json"
-fi
-
 # ------------------------------------------------------------ bundle ofuscado
 # o meta guarda o payload cifrado para os testes headless poderem
 # descodificar e comparar com as fontes
@@ -149,6 +108,3 @@ echo "bundle:   $OUT"
 echo "sources:  $SOURCES"
 echo "tamanho:  $(wc -c < "$OUT") bytes"
 echo "modulos:  ${#MODULES[@]}"
-if [[ -f "$ROOT/dist/nexus.lua" ]]; then
-  echo "nexus:    $ROOT/dist/nexus.lua ($(wc -c < "$ROOT/dist/nexus.lua") bytes)"
-fi

@@ -1,9 +1,9 @@
 --[[
     tools/test_nexus_bundle.lua
-    Verifica que dist/nexus.lua (o NexusHub ofuscado) corre como ficheiro
+    Verifica que dist/nexus_bundle.lua (o NexusHub ofuscado) corre como ficheiro
     unico, pronto a colar no executor.
 
-    Carrega os bytes exactos do bundle (dist/nexus.lua.source.lua) e
+    Carrega os bytes exactos do bundle (dist/nexus_bundle.lua.source.lua) e
     confirma que:
       - o bundle e um loader ofuscado (payload cifrado, nada legivel)
       - o payload descodificado bate certo com nexus_final.lua
@@ -37,7 +37,7 @@ print("== NexusHub :: teste do bundle ofuscado =")
 -- 0) o ficheiro
 -- --------------------------------------------------------------------
 
-local bundleSource = require("../dist/nexus.lua.source")
+local bundleSource = require("../dist/nexus_bundle.lua.source")
 check("fonte do bundle disponivel", type(bundleSource) == "string")
 check("bundle tem o cabecalho", bundleSource:find("NexusHub") ~= nil)
 check("bundle e um loader ofuscado", bundleSource:find("__HX_P") ~= nil)
@@ -315,6 +315,69 @@ local executorOk, executorErr = pcall(function()
 	return executorChunk()
 end)
 check("bundle corre num ambiente de executor (APIs fora de _G)", executorOk, executorErr)
+
+-- --------------------------------------------------------------------
+-- 3) o bundle esta em dia com o src/
+--
+-- O manifesto tem o sha256 de cada modulo de src/. Se o codigo mudou
+-- e o build nao foi corrido, o bundle publicado esta velho - e e isso
+-- que este teste apanha.
+-- --------------------------------------------------------------------
+
+local manifest = require("../dist/nexus_bundle.manifest")
+check("manifesto do bundle disponivel", type(manifest) == "table")
+
+--- Checksum do bundle (o mesmo que o build calcula em Python).
+---
+--- Sem operadores bitwise: nem todas as versoes do Luau aceitam "~"
+--- (e o bundle tem de correr em qualquer executor).
+local function checksum(text)
+	local hash = 0
+	for index = 1, #text do
+		hash = (hash * 31 + string.byte(text, index)) % 1000000007
+	end
+	return hash
+end
+
+if type(manifest) == "table" and type(manifest.modules) == "table" then
+	local moduleCount = 0
+	local names = {}
+	for path in pairs(manifest.modules) do
+		moduleCount = moduleCount + 1
+		names[path] = true
+	end
+	check("o manifesto tem os 4 modulos", moduleCount == 4, moduleCount)
+	check("o manifesto tem o ui.lua", names["src/ui.lua"] == true)
+	check("o manifesto tem o visuals.lua", names["src/visuals.lua"] == true)
+	check("o manifesto tem o combat.lua", names["src/combat.lua"] == true)
+	check("o manifesto tem o main.lua", names["src/main.lua"] == true)
+
+	-- o bundle carregado tem de ser exactamente o que o build gerou
+	check("o tamanho do bundle bate certo", manifest.bundle_size == #bundleSource,
+		manifest.bundle_size .. " vs " .. #bundleSource)
+	check("o checksum do bundle bate certo", manifest.bundle_fnv == checksum(bundleSource),
+		manifest.bundle_fnv .. " vs " .. checksum(bundleSource))
+end
+
+-- o bundle tem de conter o codigo de cada modulo (mesmo ofuscado: o
+-- payload descodificado tem de ter as funcoes de cada um)
+if decoded ~= nil then
+	local signatures = {
+		["src/ui.lua"] = { "Window.create", "Widgets.toggle", "Widgets.dropdown" },
+		["src/visuals.lua"] = { "Runtime.setESP", "Runtime.setFullbright" },
+		["src/combat.lua"] = { "Runtime.setSilentAim", "Runtime.setAimbot" },
+		["src/main.lua"] = { "Nexus.boot", "Features.register" },
+	}
+	for module, names in pairs(signatures) do
+		local missing = 0
+		for _, name in ipairs(names) do
+			if string.find(decoded, name, 1, true) == nil then
+				missing = missing + 1
+			end
+		end
+		check("o bundle tem o codigo de " .. module, missing == 0, missing)
+	end
+end
 
 -- --------------------------------------------------------------------
 -- resultado

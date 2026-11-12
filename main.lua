@@ -2,7 +2,7 @@
     main.lua
     Entry point do Menu-hyzerlx.
 
-    Como os executores nao resolvem require("src/ui/theme") (o require nativo
+    Como os executores nao resolvem require("legacy/ui/theme") (o require nativo
     so encontra ModuleScripts do jogo), este ficheiro traz o proprio
     resolver de modulos. Cada modulo e compilado como fabrica:
 
@@ -27,23 +27,23 @@
 local EMBEDDED_SOURCES = nil
 
 local MODULE_FILES = {
-	["src/util/anim"] = "src/util/anim.lua",
-	["src/util/state"] = "src/util/state.lua",
-	["src/ui/theme"] = "src/ui/theme.lua",
-	["src/ui/compat"] = "src/ui/compat.lua",
-	["src/ui/icons"] = "src/ui/icons.lua",
-	["src/ui/widgets"] = "src/ui/widgets.lua",
-	["src/ui/notify"] = "src/ui/notify.lua",
-	["src/ui/window"] = "src/ui/window.lua",
-	["src/ui/intro"] = "src/ui/intro.lua",
-	["src/ui/tabs"] = "src/ui/tabs.lua",
-	["src/features/registry"] = "src/features/registry.lua",
-	["src/features/visuals"] = "src/features/visuals.lua",
-	["src/features/combat"] = "src/features/combat.lua",
-	["src/features/protect"] = "src/features/protect.lua",
-	["src/features/settings"] = "src/features/settings.lua",
-	["src/features/misc"] = "src/features/misc.lua",
-	["src/init"] = "src/init.lua",
+	["legacy/util/anim"] = "legacy/util/anim.lua",
+	["legacy/util/state"] = "legacy/util/state.lua",
+	["legacy/ui/theme"] = "legacy/ui/theme.lua",
+	["legacy/ui/compat"] = "legacy/ui/compat.lua",
+	["legacy/ui/icons"] = "legacy/ui/icons.lua",
+	["legacy/ui/widgets"] = "legacy/ui/widgets.lua",
+	["legacy/ui/notify"] = "legacy/ui/notify.lua",
+	["legacy/ui/window"] = "legacy/ui/window.lua",
+	["legacy/ui/intro"] = "legacy/ui/intro.lua",
+	["legacy/ui/tabs"] = "legacy/ui/tabs.lua",
+	["legacy/features/registry"] = "legacy/features/registry.lua",
+	["legacy/features/visuals"] = "legacy/features/visuals.lua",
+	["legacy/features/combat"] = "legacy/features/combat.lua",
+	["legacy/features/protect"] = "legacy/features/protect.lua",
+	["legacy/features/settings"] = "legacy/features/settings.lua",
+	["legacy/features/misc"] = "legacy/features/misc.lua",
+	["legacy/init"] = "legacy/init.lua",
 }
 
 local RAW_BASE = "https://raw.githubusercontent.com/guivn56/teste/main/"
@@ -177,7 +177,7 @@ local function compileModule(source, chunkName)
 	return chunk
 end
 
---- Resolver de modulos. `path` e logico: "src/ui/theme".
+--- Resolver de modulos. `path` e logico: "legacy/ui/theme".
 local function resolve(path)
 	if cache[path] ~= nil then
 		return cache[path]
@@ -212,7 +212,7 @@ local function resolve(path)
 	error(string.format("[Menu-hyzerlx] modulo '%s' nao encontrado", path))
 end
 
-local Init = resolve("src/init")
+local Init = resolve("legacy/init")
 local instance = Init.boot()
 
 return instance

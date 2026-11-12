@@ -124,23 +124,23 @@ end
 -- 1) modulos
 print("[1] modulos")
 local modulePaths = {
-	"src/util/anim",
-	"src/util/state",
-	"src/ui/theme",
-	"src/ui/compat",
-	"src/ui/icons",
-	"src/ui/widgets",
-	"src/ui/notify",
-	"src/ui/window",
-	"src/ui/intro",
-	"src/ui/tabs",
-	"src/features/registry",
-	"src/features/visuals",
-	"src/features/combat",
-	"src/features/protect",
-	"src/features/settings",
-	"src/features/misc",
-	"src/init",
+	"legacy/util/anim",
+	"legacy/util/state",
+	"legacy/ui/theme",
+	"legacy/ui/compat",
+	"legacy/ui/icons",
+	"legacy/ui/widgets",
+	"legacy/ui/notify",
+	"legacy/ui/window",
+	"legacy/ui/intro",
+	"legacy/ui/tabs",
+	"legacy/features/registry",
+	"legacy/features/visuals",
+	"legacy/features/combat",
+	"legacy/features/protect",
+	"legacy/features/settings",
+	"legacy/features/misc",
+	"legacy/init",
 }
 
 local loaded = {}
@@ -188,7 +188,7 @@ end
 
 -- 2) registry
 print("[2] registry")
-local registry = loaded["src/features/registry"]
+local registry = loaded["legacy/features/registry"]
 if registry then
 	check("aba main tem features", #registry.forTab("main") >= 2)
 	check("aba visuals tem features", #registry.forTab("visuals") >= 2)
@@ -210,7 +210,7 @@ end
 -- 3) boot
 print("[3] boot")
 local ok, instance = pcall(function()
-	local init = loaded["src/init"]
+	local init = loaded["legacy/init"]
 	return init.boot()
 end)
 check("boot sem erro", ok, instance)
@@ -221,7 +221,7 @@ if ok and instance then
 	check("ScreenGui tem parent", gui ~= nil and gui.Parent ~= nil)
 
 	-- a UI fica escondida a scans: container protegido e instancia marcada
-	local protect = loaded["src/features/protect"]
+	local protect = loaded["legacy/features/protect"]
 	check("UI escondida", protect.hiddenInstances[gui] == true)
 	check("container da UI protegido", protect.isProtected(gui.Parent) == true)
 	check("container e opaco ao scan", protect.isGuiContainer(gui.Parent) == true)
@@ -274,7 +274,7 @@ if ok and instance then
 
 	-- 5) features
 	print("[5] features")
-	local visuals = loaded["src/features/visuals"]
+	local visuals = loaded["legacy/features/visuals"]
 	check("ESP liga/desliga sem erro", (pcall(function()
 		visuals.setESP(true)
 		visuals.setESP(false)
@@ -307,7 +307,7 @@ if ok and instance then
 	check("ESP desenha os objectos", visibleCount == 3, visibleCount)
 	visuals.setESP(false)
 
-	local combat = loaded["src/features/combat"]
+	local combat = loaded["legacy/features/combat"]
 	check("Silent Aim liga/desliga sem erro", (pcall(function()
 		combat.setSilentAim(true)
 		combat.setSilentAim(false)
@@ -335,7 +335,7 @@ if ok and instance then
 	-- container continua visivel e o nosso proprio codigo nao se bloqueia.
 	-- Usa o protect ja carregado no env principal, porque o hook vive na
 	-- metatable partilhada das instances (como no Roblox).
-	local protectModule = loaded["src/features/protect"]
+	local protectModule = loaded["legacy/features/protect"]
 	protectModule.install()
 	check("hook manual instalado", protectModule.hookMethod == "manual", protectModule.hookMethod)
 
@@ -419,7 +419,7 @@ if ok and instance then
 	check("hitbox restaurada", enemyRoot.Size.X == originalSize.X, tostring(enemyRoot.Size.X))
 	check("colisao restaurada", enemyRoot.CanCollide == originalCollide)
 
-	local settings = loaded["src/features/settings"]
+	local settings = loaded["legacy/features/settings"]
 	check("Settings sem erro", (pcall(function()
 		settings.setScale(0.8)
 		settings.setOpacity(0.2)
@@ -427,7 +427,7 @@ if ok and instance then
 		settings.setFps(false)
 	end)))
 
-	local misc = loaded["src/features/misc"]
+	local misc = loaded["legacy/features/misc"]
 	check("Misc sem erro", (pcall(function()
 		misc.copyDiscord()
 		misc.copyServerId()
@@ -436,7 +436,7 @@ if ok and instance then
 
 	-- 6) compat
 	print("[6] compat")
-	local compat = loaded["src/ui/compat"]
+	local compat = loaded["legacy/ui/compat"]
 	check("detecta executor", type(compat.detect()) == "table")
 	check("detecta mobile", compat.isMobile() == true)
 	check("hud parent resolve", compat.getHudParent() ~= nil)
@@ -447,7 +447,7 @@ if ok and instance then
 
 	-- 7) intro
 	print("[7] intro")
-	local intro = loaded["src/ui/intro"]
+	local intro = loaded["legacy/ui/intro"]
 	local introDone = false
 	local introGroup = nil
 	local okIntro = pcall(function()
@@ -477,7 +477,7 @@ if ok and instance then
 
 	-- 8) toasts
 	print("[8] toasts")
-	local notify = loaded["src/ui/notify"]
+	local notify = loaded["legacy/ui/notify"]
 	check("toast criado sem erro", (pcall(function()
 		notify.show("teste", "ok")
 	end)))
@@ -545,7 +545,7 @@ if ok and instance then
 	check("ScreenGui do menu esta dentro de CoreGui/PlayerGui", insideGuiHost(gui) == true)
 
 	-- 9.5 fontes: nenhum label pode ficar sem fonte
-	local theme = loaded["src/ui/theme"]
+	local theme = loaded["legacy/ui/theme"]
 	check("getFont nunca devolve nil", theme.getFont("bold") ~= nil)
 	check("getFont com peso desconhecido nao rebenta",
 		pcall(theme.getFont, "peso-inexistente") == true)

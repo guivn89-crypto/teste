@@ -1,5 +1,5 @@
 --[[
-    src/util/anim.lua
+    legacy/util/anim.lua
     Camada de animação: TweenService com easings do tema e suporte a
     "reduce motion" (usado nas Settings).
 

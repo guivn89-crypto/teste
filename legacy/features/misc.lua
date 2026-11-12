@@ -1,14 +1,14 @@
 --[[
-    src/features/misc.lua
+    legacy/features/misc.lua
     Utilitarios: copiar Discord, reiniciar sessao, info do executor, FPS.
 ]]
 
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 
-local Features = require("src/features/registry")
-local Compat = require("src/ui/compat")
-local Notify = require("src/ui/notify")
+local Features = require("legacy/features/registry")
+local Compat = require("legacy/ui/compat")
+local Notify = require("legacy/ui/notify")
 
 local Misc = {}
 

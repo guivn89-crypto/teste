@@ -63,23 +63,23 @@ end
 
 -- o payload tem de conter os 17 modulos (decodificados, nao legiveis)
 local EXPECTED_MODULES = {
-	"src/util/anim.lua",
-	"src/util/state.lua",
-	"src/ui/theme.lua",
-	"src/ui/compat.lua",
-	"src/ui/icons.lua",
-	"src/ui/widgets.lua",
-	"src/ui/notify.lua",
-	"src/ui/window.lua",
-	"src/ui/intro.lua",
-	"src/ui/tabs.lua",
-	"src/features/registry.lua",
-	"src/features/visuals.lua",
-	"src/features/combat.lua",
-	"src/features/protect.lua",
-	"src/features/settings.lua",
-	"src/features/misc.lua",
-	"src/init.lua",
+	"legacy/util/anim.lua",
+	"legacy/util/state.lua",
+	"legacy/ui/theme.lua",
+	"legacy/ui/compat.lua",
+	"legacy/ui/icons.lua",
+	"legacy/ui/widgets.lua",
+	"legacy/ui/notify.lua",
+	"legacy/ui/window.lua",
+	"legacy/ui/intro.lua",
+	"legacy/ui/tabs.lua",
+	"legacy/features/registry.lua",
+	"legacy/features/visuals.lua",
+	"legacy/features/combat.lua",
+	"legacy/features/protect.lua",
+	"legacy/features/settings.lua",
+	"legacy/features/misc.lua",
+	"legacy/init.lua",
 }
 
 -- descodifica o payload com o mesmo algoritmo do loader
@@ -264,7 +264,7 @@ end
 -- tema: o motor pode nao ter nenhuma das enums de peso de fonte.
 -- O Delta (mobile) tem um engine mais antigo: sem Enum.FontWeight, sem
 -- FontFace e sem Font. O tema tem de cair no Enum.Font sem rebentar.
-local themeSource = require("../dist/sources")["src/ui/theme.lua"]
+local themeSource = require("../dist/sources")["legacy/ui/theme.lua"]
 
 -- cada cenario simula um motor diferente
 local fontScenarios = {

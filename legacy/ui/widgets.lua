@@ -1,5 +1,5 @@
 --[[
-    src/ui/widgets.lua
+    legacy/ui/widgets.lua
     Componentes reutilizaveis: Toggle, Slider, Button, Tile, Section, Row.
 
     Todos funcionam com mouse e touch (Roblox translates touch em click nos
@@ -7,10 +7,10 @@
     (MouseButton1 e Touch) para funcionar em mobile.
 ]]
 
-local Theme = require("src/ui/theme")
-local Anim = require("src/util/anim")
-local Icons = require("src/ui/icons")
-local State = require("src/util/state")
+local Theme = require("legacy/ui/theme")
+local Anim = require("legacy/util/anim")
+local Icons = require("legacy/ui/icons")
+local State = require("legacy/util/state")
 
 local Widgets = {}
 

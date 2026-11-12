@@ -1,5 +1,5 @@
 --[[
-    src/ui/icons.lua
+    legacy/ui/icons.lua
     Icones vetoriais desenhados com primitivas Roblox (Frame + UICorner + UIStroke).
 
     Por que nao SVG/PNG: executores nao carregam assets externos de forma
@@ -9,7 +9,7 @@
     Cada icone devolve um Frame com Size fixo e filhos centrados.
 ]]
 
-local Theme = require("src/ui/theme")
+local Theme = require("legacy/ui/theme")
 
 local Icons = {}
 

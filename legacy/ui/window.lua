@@ -1,5 +1,5 @@
 --[[
-    src/ui/window.lua
+    legacy/ui/window.lua
     Shell do menu: janela flutuante, barra lateral com 4 abas, area de conteudo,
     transicao entre abas, drag universal (mouse + touch), UIScale dinamico e
     botao flutuante de toggle.
@@ -7,10 +7,10 @@
     Sem CSS: tudo com Frames, UICorner, UIStroke, UIGradient e CanvasGroup.
 ]]
 
-local Theme = require("src/ui/theme")
-local Anim = require("src/util/anim")
-local Widgets = require("src/ui/widgets")
-local Icons = require("src/ui/icons")
+local Theme = require("legacy/ui/theme")
+local Anim = require("legacy/util/anim")
+local Widgets = require("legacy/ui/widgets")
+local Icons = require("legacy/ui/icons")
 
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")

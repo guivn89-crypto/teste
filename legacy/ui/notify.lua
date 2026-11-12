@@ -1,10 +1,10 @@
 --[[
-    src/ui/notify.lua
+    legacy/ui/notify.lua
     Toasts: mensagens temporárias no canto inferior do menu.
 ]]
 
-local Theme = require("src/ui/theme")
-local Anim = require("src/util/anim")
+local Theme = require("legacy/ui/theme")
+local Anim = require("legacy/util/anim")
 
 local Notify = {}
 

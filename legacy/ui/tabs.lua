@@ -1,5 +1,5 @@
 --[[
-    src/ui/tabs.lua
+    legacy/ui/tabs.lua
     Constroi o conteudo de cada aba a partir do registry de features.
 
     Cada feature declara a sua `section`. A lista SECTIONS define a ordem
@@ -7,9 +7,9 @@
     `tab` + `section`, ordenadas pelo campo `order` do descriptor.
 ]]
 
-local Theme = require("src/ui/theme")
-local Widgets = require("src/ui/widgets")
-local Features = require("src/features/registry")
+local Theme = require("legacy/ui/theme")
+local Widgets = require("legacy/ui/widgets")
+local Features = require("legacy/features/registry")
 
 local Tabs = {}
 

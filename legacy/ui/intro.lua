@@ -1,15 +1,15 @@
 --[[
-    src/ui/intro.lua
+    legacy/ui/intro.lua
     Sequencia de intro: loading screen com logo, barra de progresso, tipagem
     do subtitulo e fade final para o menu.
 
     Construida so com primitivas Roblox (Frame/TextLabel/UIStroke/UIGradient).
 ]]
 
-local Theme = require("src/ui/theme")
-local Anim = require("src/util/anim")
-local Icons = require("src/ui/icons")
-local Compat = require("src/ui/compat")
+local Theme = require("legacy/ui/theme")
+local Anim = require("legacy/util/anim")
+local Icons = require("legacy/ui/icons")
+local Compat = require("legacy/ui/compat")
 
 local Intro = {}
 
