@@ -8,7 +8,8 @@ Corre em executores de **PC** (Synapse X, Fluxus, Script-Ware, AWP, Codex) e de 
 
 ## AirflowUI (`airflowui/`)
 
-Menu construido com a **AirFlowLibrary** (`/sdcard/Download/AirFlowLibrary.luau`),
+Menu construido com a **AirFlowLibrary** (buscada na internet com
+`game:HttpGet`, a partir da RAW do GitHub),
 com o layout do **BBC Hub**: cada aba tem duas colunas lado a lado, cada
 secao tem o seu cabecalho e a logica pesada fica em marcadores.
 
@@ -19,7 +20,12 @@ https://raw.githubusercontent.com/guivn56/teste/main/dist/airflowui.lua
 ```
 
 Um ficheiro, sem `require`, sem a pasta `tabs/` no telemóvel: as 6 abas
-vao embutidas. A biblioteca continua a ser lida do caminho de sempre.
+vao embutidas. A biblioteca é buscada na RAW do GitHub, por isso já não
+precisa do ficheiro local no telemóvel:
+
+```lua
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/guivn56/Flow/main/AirFlowLibrary.luau"))()
+```
 
 ### Abas
 
